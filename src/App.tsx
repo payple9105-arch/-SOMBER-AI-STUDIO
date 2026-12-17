@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen, ImagePlus,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -9,7 +9,9 @@ import {
   insertJob, updateJob, listMyJobs, type Profile, type JobRow,
 } from "./lib/supabase";
 import StoryStudio from "./stories/StoryStudio";
-import ImageCreator from "./images/ImageCreator";
+import ImageCreator, { type ImagePreset } from "./images/ImageCreator";
+import Community from "./community/Community";
+import Activities from "./community/Activities";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
 
@@ -32,6 +34,8 @@ const NAV = [
   ["Imagen a Video", "Imagen a video"],
   ["Anime", "Anime Studio"],
   ["Historias", "Historias largas"],
+  ["Comunidad", "Comunidad"],
+  ["Actividades", "Actividades"],
   ["Editor", "Editor"],
   ["Voces", "Voces y música"],
   ["Proyectos", "Mis proyectos"],
@@ -42,7 +46,7 @@ const NAV = [
 
 const ICONS: Record<string, LucideIcon> = {
   Inicio: LayoutGrid, Asistente: MessageSquare, "Crear video": Clapperboard, Imagenes: ImagePlus, "Imagen a Video": ImageIcon,
-  Anime: Brush, Historias: BookOpen, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
+  Anime: Brush, Historias: BookOpen, Comunidad: Users, Actividades: Gift, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
   Planes: CreditCard, Cuenta: User,
 };
 
@@ -52,7 +56,7 @@ const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
-const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Editor"] as const;
+const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Actividades", "Editor"] as const;
 
 const FILTERS: Record<string, string> = {
   Glow: "drop-shadow(0 0 12px rgba(139,124,255,.6))", Blur: "blur(2px)",
@@ -138,6 +142,7 @@ export default function App() {
   const [adjust, setAdjust] = useState({ brillo: 100, contraste: 100, saturacion: 100 });
   const [effect, setEffect] = useState("");
   const [query, setQuery] = useState("");
+  const [imagePreset, setImagePreset] = useState<ImagePreset | null>(null);
 
   const go = (target: Screen) => { setNotice(""); setScreen(target); };
   const [chat, setChat] = useState<ChatMsg[]>([
@@ -510,6 +515,11 @@ export default function App() {
                   </div>
                 </div>
               </div>
+              <button className="earn-banner card" onClick={() => go("Actividades")}>
+                <Gift size={22} aria-hidden />
+                <span><strong>{t("home.earnTitle")}</strong><small>{t("home.earnText")}</small></span>
+                <span className="btn tiny">{t("home.earnCta")}</span>
+              </button>
               <h2>{t("home.tools")}</h2>
               <div className="tools">
                 {TOOLS.map((target) => {
@@ -760,6 +770,37 @@ export default function App() {
               onLogin={() => setScreen("Entrar")}
               onProfile={setProfile}
               onAnimate={(url) => { setI2vImage(url); setApiResult(null); setPrompt(""); go("Imagen a Video"); }}
+              preset={imagePreset}
+            />
+          ) : null}
+
+          {screen === "Comunidad" ? (
+            <Community
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              isCreator={!!profile?.is_creator}
+              onLogin={() => setScreen("Entrar")}
+              onUse={(tpl, text) => {
+                if (tpl.kind === "image" || tpl.kind === "sketch") {
+                  setImagePreset({ key: Date.now(), prompt: text, style: tpl.style, aspect: tpl.aspect, sketch: tpl.kind === "sketch" ? tpl.reference_url : null });
+                  go("Imagenes");
+                } else {
+                  setPrompt(text.slice(0, 2000)); setFormat(tpl.aspect); setApiResult(null);
+                  if (tpl.style) setLook(tpl.style);
+                  if (tpl.kind === "anime") { setAnimeOut("Video"); go("Anime"); } else go("Crear video");
+                  setNotice(t("com.applied", { title: tpl.title }));
+                }
+              }}
+            />
+          ) : null}
+
+          {screen === "Actividades" ? (
+            <Activities
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              isCreator={!!profile?.is_creator}
+              userId={profile?.id ?? null}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              go={(target) => go(target)}
             />
           ) : null}
 

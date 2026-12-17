@@ -9,7 +9,8 @@ import type { Key } from "../i18n/es";
 import type { Profile } from "../lib/supabase";
 
 type Creation = { id: string; prompt: string; urls: string[]; kind: "create" | "edit" | "bg"; style: string; aspect: string; at: number };
-type Props = { loggedIn: boolean; onLogin: () => void; onProfile: (p: Profile) => void; onAnimate: (url: string) => void };
+export type ImagePreset = { key: number; prompt: string; style: string | null; aspect: string; sketch: string | null };
+type Props = { loggedIn: boolean; onLogin: () => void; onProfile: (p: Profile) => void; onAnimate: (url: string) => void; preset?: ImagePreset | null };
 
 const HISTORY_KEY = "somber-image-history";
 const STYLES = ["Ninguno", "Cinemático", "Anime", "Acuarela", "Cyberpunk", "Noir", "Digital"] as const;
@@ -43,7 +44,7 @@ async function downloadUrl(url: string, name: string) {
   }
 }
 
-export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate }: Props) {
+export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, preset }: Props) {
   const { t } = useI18n();
   const [prompt, setPrompt] = useState("");
   const [style, setStyle] = useState<(typeof STYLES)[number]>("Ninguno");
@@ -55,6 +56,17 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate }
   const [editText, setEditText] = useState("");
   const [copied, setCopied] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const [sketch, setSketch] = useState<string | null>(null);
+
+  // Plantilla de la comunidad: rellena el prompt, estilo, formato y boceto.
+  useEffect(() => {
+    if (!preset) return;
+    setPrompt(preset.prompt);
+    setStyle((STYLES as readonly string[]).includes(preset.style || "") ? (preset.style as (typeof STYLES)[number]) : "Ninguno");
+    setAspect((ASPECTS as readonly string[]).includes(preset.aspect) ? (preset.aspect as (typeof ASPECTS)[number]) : "1:1");
+    setSketch(preset.sketch);
+    setNotice("");
+  }, [preset?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => saveHistory(history), [history]);
   useEffect(() => {
@@ -83,6 +95,13 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate }
     if (text.trim().length < 3) { setNotice(t("img.needPrompt")); inputRef.current?.focus(); return; }
     setBusy("create"); setNotice("");
     try {
+      if (sketch) {
+        // Boceto → imagen: el boceto es la base y el prompt dice cómo terminarlo.
+        const r = await paidGenerate("edit", { image: sketch, prompt: `${text.trim()}${st !== "Ninguno" ? `. Style: ${st}` : ""}` }, text.trim());
+        if (r.profile) onProfile(r.profile);
+        add({ prompt: text.trim(), urls: r.urls, kind: "edit", style: st, aspect: asp });
+        return;
+      }
       const r = await paidGenerate("image", {
         text: text.trim(), aspect: asp, style: st === "Ninguno" ? null : st, anime: st === "Anime", num_images: 4, creator: true,
       }, text.trim());
@@ -141,6 +160,14 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate }
           </button>
         </div>
       </form>
+
+      {sketch ? (
+        <div className="sketch-chip card">
+          <img src={sketch} alt="" />
+          <span>{t("img.fromSketch")}</span>
+          <button className="ghost sm" onClick={() => setSketch(null)} aria-label={t("img.close")}><X size={14} aria-hidden /></button>
+        </div>
+      ) : null}
 
       <div className="creator-options">
         <div className="chips" role="radiogroup" aria-label={t("common.style")}>

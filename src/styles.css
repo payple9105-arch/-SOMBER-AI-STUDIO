@@ -435,6 +435,74 @@ img.preview { object-fit: contain; max-height: 520px; }
 .lightbox-edit input { flex: 1; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 10px 12px; }
 .lightbox-edit input:focus { border-color: var(--violet); outline: none; }
 
+
+/* ── Comunidad ─────────────────────────────────────────────────────── */
+.community, .activities { display: grid; gap: 16px; }
+.community-filters { display: grid; gap: 10px; }
+.community-search { max-width: 420px; min-height: 0; height: 42px; flex: none; }
+.community-search input { min-height: 0; }
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 14px; align-items: start; }
+.tpl-card { display: grid; gap: 6px; align-content: start; text-align: left; padding: 0; border: 0; background: none; color: var(--text); }
+.tpl-card strong { font-size: 14px; line-height: 1.3; }
+.tpl-card small { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.tpl-media { position: relative; border-radius: 14px; overflow: hidden; background: var(--panel-2); aspect-ratio: 4 / 5; border: 1px solid var(--line-soft); }
+.tpl-media img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
+.tpl-card:hover .tpl-media img { transform: scale(1.04); }
+.tpl-kind { position: absolute; left: 8px; top: 8px; background: rgba(10, 11, 25, .75); border-radius: 99px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+.tpl-kind.static { position: static; display: inline-block; background: rgba(140, 123, 255, .16); color: var(--text); }
+.tpl-title { margin: 8px 0 2px; }
+.tpl-sketch { display: flex; gap: 10px; align-items: center; }
+.tpl-sketch img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; background: #fff; }
+.tpl-fields .field { margin-top: 8px; }
+.tpl-fields input, .field input { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 9px 11px; }
+.tpl-prompt { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+.btn-quiet.liked { border-color: var(--danger); color: var(--danger); }
+.mine-list { display: grid; gap: 10px; }
+.mine-item { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; }
+.mine-item img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; }
+.mine-item strong, .mine-item small { display: flex; align-items: center; gap: 4px; }
+.mine-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.ok-text { color: var(--cyan); font-size: 12px; }
+.upload-btn { display: inline-flex; gap: 6px; align-items: center; margin: 8px 0; }
+.tpl-preview-pick { width: 100%; max-height: 260px; object-fit: contain; border-radius: 12px; background: var(--panel-2); margin-top: 8px; }
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; margin-bottom: 14px; }
+.pick-grid button, .pick-upload { padding: 0; aspect-ratio: 1; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: var(--panel-2); }
+.pick-grid button.on { border-color: var(--violet); }
+.pick-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pick-upload { display: grid; place-items: center; align-content: center; gap: 4px; color: var(--muted); font-size: 11px; text-align: center; cursor: pointer; border: 1px dashed var(--line); }
+.sketch-chip { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.sketch-chip img { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: #fff; }
+.sketch-chip span { flex: 1; font-size: 13px; color: var(--muted); }
+
+/* ── Actividades ───────────────────────────────────────────────────── */
+h2.flush { margin: 0 0 12px; display: flex; gap: 8px; align-items: center; }
+.missions { display: grid; gap: 8px; }
+.mission { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line-soft); border-radius: 12px; }
+.mission.claimed { opacity: .6; }
+.mission-ico { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: rgba(140, 123, 255, .14); color: var(--violet); }
+.mission-body { display: grid; gap: 4px; }
+.mission-body small { font-size: 12px; }
+.mission-act { display: grid; justify-items: end; gap: 4px; }
+.mission-cr { font-weight: 800; color: var(--cyan); font-size: 14px; white-space: nowrap; }
+.challenge-head { display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.challenge-head h3 { margin: 0 0 4px; font-family: var(--display); font-size: 20px; }
+.challenge-meta { display: grid; justify-items: end; gap: 6px; }
+.entry-form { border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px; margin-bottom: 14px; }
+.entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.entry { position: relative; border-radius: 12px; overflow: hidden; background: var(--panel-2); border: 1px solid var(--line-soft); }
+.entry img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.entry-place { position: absolute; left: 8px; top: 8px; background: linear-gradient(135deg, #f7c948, #f08c2e); color: #1b1300; font-weight: 800; border-radius: 99px; padding: 2px 9px; font-size: 12px; }
+.entry-foot { display: flex; align-items: center; gap: 6px; padding: 8px; }
+.entry-foot small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.tag:disabled { opacity: .55; cursor: default; }
+.admin-box { margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 8px; display: grid; gap: 10px; }
+.new-challenge { display: grid; grid-template-columns: 1fr 2fr auto auto; gap: 8px; }
+.new-challenge input, .new-challenge select { background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 9px 11px; min-width: 0; }
+.earn-banner { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 18px; text-align: left; color: var(--text); background: linear-gradient(120deg, rgba(140, 123, 255, .18), rgba(73, 211, 232, .1)); border-color: rgba(140, 123, 255, .4); cursor: pointer; }
+.earn-banner svg { color: var(--violet); flex: none; }
+.earn-banner span:nth-child(2) { flex: 1; display: grid; }
+.earn-banner small { color: var(--muted); }
+
 @media (max-width: 1180px) {
   .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tool-card:nth-child(3) { border-right: 0; }
@@ -494,6 +562,14 @@ img.preview { object-fit: contain; max-height: 520px; }
   .creator-head { text-align: left; }
   .creator-options { justify-content: flex-start; }
   .creator-options .muted { text-align: left; }
+  .tpl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .mine-item { grid-template-columns: 56px minmax(0, 1fr); }
+  .mine-item img { width: 56px; height: 56px; }
+  .mine-actions { grid-column: 1 / -1; justify-content: flex-start; }
+  .new-challenge { grid-template-columns: 1fr; }
+  .entries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .challenge-meta { justify-items: start; }
+  .earn-banner .btn { display: none; }
   .settings-row { flex-direction: column; align-items: stretch; }
 
   .mobile {
