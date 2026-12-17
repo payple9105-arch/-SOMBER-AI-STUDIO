@@ -302,6 +302,75 @@ img.preview { object-fit: contain; max-height: 520px; }
 /* --- Navegación móvil ----------------------------------------------------- */
 .mobile { display: none; }
 
+
+/* ── Historias largas ───────────────────────────────────────────────── */
+.stories { display: grid; gap: 16px; }
+.stories-head { align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.stories-pick { display: flex; gap: 8px; align-items: center; }
+.stories select, .viewer select {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--r-ctrl); padding: 8px 10px; min-height: 38px; max-width: 260px;
+}
+.stories-tabs { display: flex; gap: 6px; overflow-x: auto; border-bottom: 1px solid var(--line-soft); }
+.stories-tabs button {
+  background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted);
+  padding: 10px 12px; white-space: nowrap; font-weight: 600;
+}
+.stories-tabs button.on { color: var(--text); border-bottom-color: var(--violet); }
+.stories-progress { display: grid; gap: 10px; padding: 14px 18px; }
+.bar { height: 6px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+.bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--violet-deep), var(--cyan)); transition: width .3s; }
+.stories-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.stories-grid h2 { margin-top: 0; }
+.field { display: grid; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; margin-top: 14px; }
+.field textarea { min-height: 110px; }
+.field textarea.tall { min-height: 280px; }
+.field input[type=range] { accent-color: var(--violet); }
+.check { display: flex; gap: 10px; align-items: flex-start; color: var(--muted); font-size: 13px; margin: 14px 0 10px; }
+.check input { margin-top: 3px; accent-color: var(--violet); }
+.char-photo { display: flex; align-items: center; gap: 12px; margin: 6px 0 16px; }
+.char-photo img, .char-photo .ph { width: 72px; height: 72px; border-radius: 12px; object-fit: cover; }
+.ph { display: grid; place-items: center; background: var(--panel-2); color: var(--muted); font-size: 12px; text-align: center; }
+.btn-quiet.sm { padding: 8px 12px; border-radius: var(--r-ctrl); font-size: 13px; cursor: pointer; }
+.btn-quiet.disabled { opacity: .5; cursor: not-allowed; }
+.char-list { display: grid; gap: 8px; }
+.char-item { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px; border-radius: 12px; border: 1px solid var(--line-soft); }
+.char-item img, .char-item .ph { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; font-size: 18px; }
+.char-item strong, .char-item small { display: block; }
+.char-item small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.char-item.pick { grid-template-columns: auto 48px minmax(0, 1fr); cursor: pointer; }
+.char-item.pick.on { border-color: var(--violet); background: rgba(140, 123, 255, .08); }
+.char-actions { display: flex; gap: 8px; }
+.stories-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 18px; }
+.scene-list { display: grid; gap: 10px; }
+.scene { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 14px; padding: 12px; }
+.scene-media { position: relative; aspect-ratio: 16 / 9; border-radius: 10px; overflow: hidden; background: var(--panel-2); }
+.scene-media img, .scene-media video, .scene-media .ph { width: 100%; height: 100%; object-fit: cover; }
+.scene-n { position: absolute; top: 6px; left: 6px; background: rgba(10, 11, 25, .75); border-radius: 6px; padding: 1px 7px; font-size: 12px; font-weight: 700; }
+.scene-body { display: grid; gap: 8px; align-content: start; }
+.scene-body textarea { min-height: 64px; font-size: 14px; }
+.scene-body input {
+  width: 100%; font-size: 13px; background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 8px 10px;
+}
+.scene-body input:focus { border-color: var(--violet); outline: none; }
+.scene-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.scene-tools audio { height: 32px; max-width: 220px; }
+.tag { border: 1px solid var(--line); background: transparent; color: var(--muted); border-radius: 99px; padding: 3px 10px; font-size: 12px; }
+.tag.on { border-color: var(--violet); color: var(--text); background: rgba(140, 123, 255, .16); }
+.viewer { display: grid; gap: 12px; }
+.viewer-stage { position: relative; margin: 0 auto; width: 100%; background: #000; border-radius: var(--r-panel); overflow: hidden; }
+.viewer-stage.a16x9 { max-width: 960px; aspect-ratio: 16 / 9; }
+.viewer-stage.a9x16 { max-width: 380px; aspect-ratio: 9 / 16; }
+.viewer-stage.a1x1 { max-width: 620px; aspect-ratio: 1; }
+.viewer-stage canvas { width: 100%; height: 100%; display: block; }
+.viewer-loading { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10, 11, 25, .6); color: var(--muted); }
+.viewer-controls { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.viewer-controls input[type=range] { flex: 1; accent-color: var(--violet); }
+.viewer-export { display: grid; gap: 10px; }
+.viewer-export .row-between { gap: 10px; flex-wrap: wrap; justify-content: flex-start; }
+.stories-login { margin: 40px auto; display: grid; gap: 14px; }
+
 @media (max-width: 1180px) {
   .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tool-card:nth-child(3) { border-right: 0; }
@@ -346,6 +415,11 @@ img.preview { object-fit: contain; max-height: 520px; }
   .chat-log { max-height: none; min-height: 50vh; }
   .chat-card { min-height: calc(100dvh - 200px); }
   .chat-card .chat-log { flex: 1; }
+  .stories-grid { grid-template-columns: 1fr; }
+  .scene { grid-template-columns: 1fr; }
+  .stories-pick { width: 100%; }
+  .stories-pick select { flex: 1; max-width: none; }
+  .stories-bar .btn { width: 100%; }
 
   .mobile {
     display: grid; grid-template-columns: repeat(6, 1fr);

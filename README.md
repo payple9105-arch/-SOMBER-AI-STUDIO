@@ -10,6 +10,8 @@ Plataforma en **beta pública** para generar y editar ideas de vídeo con IA.
 
 ## Qué incluye hoy
 
+- **Historias largas** (hasta 25 min): personajes con foto o descripción, guion escrito por la IA por capítulos (o el tuyo: un párrafo = una escena, notas de plano entre [corchetes]), una imagen por escena con los personajes de referencia (FLUX Kontext multi), narración en español (Kokoro), movimiento de cámara y subtítulos, clips de vídeo IA opcionales y exportación del vídeo en el navegador. Tablas en `supabase/003_stories.sql`.
+
 - Interfaz web (Inicio, Crear video, Anime, Editor, Proyectos, Nube, Planes, Pago, Panel, Cuenta, Soporte, Términos, Privacidad)
 - Generación de vídeo vía API (`/generate`) cuando el servidor tiene `FAL_KEY`; los créditos se comprueban en el servidor (Supabase)
 - **IA de SOMBER** (v1.2):

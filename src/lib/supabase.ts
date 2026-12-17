@@ -131,3 +131,137 @@ export async function listMyJobs(limit = 20): Promise<JobRow[]> {
 }
 
 export type { Session, User };
+
+// ── Historias largas ─────────────────────────────────────────────────────
+
+export type Character = {
+  id: string;
+  name: string;
+  description: string;
+  photo_url: string | null;
+};
+
+export type Story = {
+  id: string;
+  title: string;
+  idea: string;
+  minutes: number;
+  style: string;
+  aspect: "16:9" | "9:16" | "1:1";
+  voice: string;
+  character_ids: string[];
+  outline: Record<string, unknown>;
+  updated_at: string;
+};
+
+export type Motion = "zoom_in" | "zoom_out" | "pan_left" | "pan_right" | "still";
+
+export type Scene = {
+  id: string;
+  story_id: string;
+  idx: number;
+  chapter: number;
+  narration: string;
+  visual: string;
+  character_ids: string[];
+  motion: Motion;
+  image_url: string | null;
+  audio_url: string | null;
+  video_url: string | null;
+  duration_sec: number | null;
+};
+
+function db() {
+  if (!supabase) throw new Error("Supabase no configurado");
+  return supabase;
+}
+
+export async function listCharacters(): Promise<Character[]> {
+  const { data, error } = await db().from("characters").select("id,name,description,photo_url").order("created_at");
+  if (error) throw error;
+  return (data || []) as Character[];
+}
+
+export async function saveCharacter(c: { id?: string; name: string; description: string; photo_url: string | null }) {
+  const row = { name: c.name, description: c.description, photo_url: c.photo_url, updated_at: new Date().toISOString() };
+  const q = c.id ? db().from("characters").update(row).eq("id", c.id) : db().from("characters").insert(row);
+  const { data, error } = await q.select("id,name,description,photo_url").single();
+  if (error) throw error;
+  return data as Character;
+}
+
+export async function deleteCharacter(id: string) {
+  const { error } = await db().from("characters").delete().eq("id", id);
+  if (error) throw error;
+}
+
+/** Sube la foto de un personaje a Storage (carpeta del usuario) y devuelve su URL pública. */
+export async function uploadCharacterPhoto(file: Blob, ext: string): Promise<string> {
+  const { data: { user } } = await db().auth.getUser();
+  if (!user) throw new Error("No autenticado");
+  const path = `${user.id}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await db().storage.from("characters").upload(path, file, { contentType: file.type || "image/jpeg" });
+  if (error) throw error;
+  return db().storage.from("characters").getPublicUrl(path).data.publicUrl;
+}
+
+const STORY_COLS = "id,title,idea,minutes,style,aspect,voice,character_ids,outline,updated_at";
+const SCENE_COLS = "id,story_id,idx,chapter,narration,visual,character_ids,motion,image_url,audio_url,video_url,duration_sec";
+
+export async function listStories(): Promise<Story[]> {
+  const { data, error } = await db().from("stories").select(STORY_COLS).order("updated_at", { ascending: false }).limit(50);
+  if (error) throw error;
+  return (data || []) as Story[];
+}
+
+export async function createStory(s: Partial<Omit<Story, "id" | "updated_at">>): Promise<Story> {
+  const { data, error } = await db().from("stories").insert(s).select(STORY_COLS).single();
+  if (error) throw error;
+  return data as Story;
+}
+
+export async function updateStory(id: string, patch: Partial<Omit<Story, "id" | "updated_at">>): Promise<Story> {
+  const { data, error } = await db().from("stories")
+    .update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).select(STORY_COLS).single();
+  if (error) throw error;
+  return data as Story;
+}
+
+export async function deleteStory(id: string) {
+  const { error } = await db().from("stories").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function listScenes(storyId: string): Promise<Scene[]> {
+  const { data, error } = await db().from("story_scenes").select(SCENE_COLS).eq("story_id", storyId).order("idx");
+  if (error) throw error;
+  return (data || []) as Scene[];
+}
+
+/** Sustituye todas las escenas de la historia (al escribir o pegar un guion nuevo). */
+export async function replaceScenes(
+  storyId: string,
+  scenes: { narration: string; visual: string; chapter: number; character_ids: string[] }[],
+): Promise<Scene[]> {
+  const del = await db().from("story_scenes").delete().eq("story_id", storyId);
+  if (del.error) throw del.error;
+  const motions: Motion[] = ["zoom_in", "pan_right", "zoom_out", "pan_left"];
+  const rows = scenes.map((s, i) => ({ ...s, story_id: storyId, idx: i, motion: motions[i % motions.length] }));
+  const out: Scene[] = [];
+  for (let i = 0; i < rows.length; i += 100) {
+    const { data, error } = await db().from("story_scenes").insert(rows.slice(i, i + 100)).select(SCENE_COLS);
+    if (error) throw error;
+    out.push(...((data || []) as Scene[]));
+  }
+  return out.sort((a, b) => a.idx - b.idx);
+}
+
+export async function updateScene(
+  id: string,
+  patch: Partial<Pick<Scene, "narration" | "visual" | "character_ids" | "motion" | "image_url" | "audio_url" | "video_url" | "duration_sec">>,
+): Promise<Scene> {
+  const { data, error } = await db().from("story_scenes")
+    .update({ ...patch, updated_at: new Date().toISOString() }).eq("id", id).select(SCENE_COLS).single();
+  if (error) throw error;
+  return data as Scene;
+}

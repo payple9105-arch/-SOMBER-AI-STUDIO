@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen,
   type LucideIcon,
 } from "lucide-react";
 import {
   supabase, supabaseConfigured, fetchProfile, chargeJob, refundJob, getAccessToken,
   insertJob, updateJob, listMyJobs, type Profile, type JobRow,
 } from "./lib/supabase";
+import StoryStudio from "./stories/StoryStudio";
 
 type ApiResult = { estado?: string; mensaje?: string; request_id?: string; video_url?: string | null; image_url?: string | null };
 type JobKind = "video" | "i2v" | "image";
@@ -26,6 +27,7 @@ const NAV = [
   ["Crear video", "Crear video"],
   ["Imagen a Video", "Imagen a video"],
   ["Anime", "Anime Studio"],
+  ["Historias", "Historias largas"],
   ["Editor", "Editor"],
   ["Voces", "Voces y música"],
   ["Proyectos", "Mis proyectos"],
@@ -36,7 +38,7 @@ const NAV = [
 
 const ICONS: Record<string, LucideIcon> = {
   Inicio: LayoutGrid, Asistente: MessageSquare, "Crear video": Clapperboard, "Imagen a Video": ImageIcon,
-  Anime: Brush, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
+  Anime: Brush, Historias: BookOpen, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
   Planes: CreditCard, Cuenta: User,
 };
 
@@ -51,6 +53,7 @@ const TOOLS = [
   ["Crear video", "Crear video", "De texto a video"],
   ["Imagen a video", "Imagen a Video", "Da movimiento a una foto"],
   ["Anime Studio", "Anime", "Personajes y escenas"],
+  ["Historias largas", "Historias", "Vídeos de hasta 25 min con guion"],
   ["Editor", "Editor", "Ajusta color y exporta"],
 ] as const;
 
@@ -742,6 +745,16 @@ export default function App() {
             </div>
           ) : null}
 
+          {screen === "Historias" ? (
+            <StoryStudio
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              isCreator={!!profile?.is_creator}
+              credits={profile ? profile.credits : null}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+            />
+          ) : null}
+
           {screen === "Voces" ? (
             <div className="card narrow-card">
               <h1>Voces y música</h1>
@@ -882,7 +895,7 @@ export default function App() {
       </div>
 
       <nav className="mobile">
-        {([["Inicio","Inicio"],["Asistente","IA"],["Crear video","Crear"],["Anime","Anime"],["Proyectos","Proyectos"],["Cuenta","Cuenta"]] as const).map(([id,label])=>(
+        {([["Inicio","Inicio"],["Asistente","IA"],["Crear video","Crear"],["Historias","Historias"],["Proyectos","Proyectos"],["Cuenta","Cuenta"]] as const).map(([id,label])=>(
           <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>
             {(() => { const I = ICONS[id]; return I ? <I size={20} strokeWidth={1.8} aria-hidden /> : null; })()}
             <span>{label}</span>
