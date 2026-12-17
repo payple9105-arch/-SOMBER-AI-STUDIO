@@ -74,6 +74,9 @@ MODELS: dict[str, str] = {
     # Narración en español.
     "tts": os.getenv("FAL_TTS_MODEL", "fal-ai/kokoro/spanish"),
     "tts_el": "fal-ai/elevenlabs/tts/multilingual-v2",
+    # Creador de imágenes: editar con una instrucción y quitar el fondo.
+    "image_edit": os.getenv("FAL_IMAGE_EDIT_MODEL", "fal-ai/flux-pro/kontext"),
+    "bg": os.getenv("FAL_BG_MODEL", "fal-ai/birefnet/v2"),
 }
 FAL_MODEL = MODELS["video"]  # compatibilidad
 HTTP_TIMEOUT = 60.0
@@ -93,6 +96,7 @@ CHAT_RATE_LIMIT = int(os.getenv("CHAT_RATE_LIMIT_PER_HOUR", "60"))
 # así que el límite por hora de historias es más alto que el de generación suelta.
 STORY_RATE_LIMIT = int(os.getenv("STORY_RATE_LIMIT_PER_HOUR", "600"))
 STORY_LLM_RATE_LIMIT = int(os.getenv("STORY_LLM_RATE_LIMIT_PER_HOUR", "40"))
+IMAGE_RATE_LIMIT = int(os.getenv("IMAGE_RATE_LIMIT_PER_HOUR", "120"))
 LangCode = Literal["es", "en", "pt", "fr", "de", "it"]
 # Voz -> (tipo de trabajo, modelo de fal.ai). Kokoro para casi todo; alemán con ElevenLabs.
 TTS_VOICES: dict[str, tuple[str, str]] = {
@@ -105,7 +109,7 @@ TTS_VOICES: dict[str, tuple[str, str]] = {
 }
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
-JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el"]
+JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el", "image_edit", "bg"]
 
 
 def _client_ip(request: Request) -> str:
@@ -216,6 +220,9 @@ async def _fal_status(kind: JobKind, request_id: str) -> dict[str, Any]:
                 result["video_url"] = video_url
                 result["image_url"] = image_url
                 result["audio_url"] = _extract_audio(result_data)
+                images = result_data.get("images")
+                if isinstance(images, list):
+                    result["image_urls"] = [i["url"] for i in images if isinstance(i, dict) and i.get("url")]
             elif status in {"FAILED", "CANCELLED"}:
                 result["mensaje"] = "La generación no terminó correctamente."
             return result
@@ -405,6 +412,20 @@ class ImageRequest(BaseModel):
     # Fotos de personajes (https) para mantenerlos iguales en todas las escenas.
     reference_urls: list[str] = Field(default_factory=list, max_length=4)
     story: bool = False
+    # Creador de imágenes: varias variantes de una vez (1 crédito).
+    num_images: int = Field(default=1, ge=1, le=4)
+    creator: bool = False
+
+
+class ImageEditRequest(BaseModel):
+    image: str = Field(..., max_length=1000)
+    prompt: str = Field(..., min_length=3, max_length=1000)
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class BackgroundRequest(BaseModel):
+    image: str = Field(..., max_length=1000)
+    job_id: str = Field(..., pattern=UUID_PATTERN)
 
 
 class VoiceRequest(BaseModel):
@@ -533,16 +554,25 @@ async def image_to_video(request: ImageToVideoRequest, http_request: Request):
     return await _paid_submit(http_request, request.job_id, "i2v", payload)
 
 
-def _story_rate_limit(http_request: Request, story: bool) -> None:
+def _story_rate_limit(http_request: Request, story: bool, creator: bool = False) -> None:
     if story:
         _check_rate_limit(_client_ip(http_request), "story", STORY_RATE_LIMIT)
+    elif creator:
+        _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
     else:
         _check_rate_limit(_client_ip(http_request))
 
 
+def _https_image(url: str) -> str:
+    url = url.strip()
+    if not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="La imagen debe ser una URL https.")
+    return url
+
+
 @app.post("/image")
 async def generate_image(request: ImageRequest, http_request: Request):
-    _story_rate_limit(http_request, request.story)
+    _story_rate_limit(http_request, request.story, request.creator)
     _check_aspect(request.aspect)
     prompt = build_generation_prompt(request.text, request.style, "anime_image" if request.anime else "image")
     refs = [u.strip() for u in request.reference_urls if u.strip()]
@@ -561,10 +591,32 @@ async def generate_image(request: ImageRequest, http_request: Request):
     payload = {
         "prompt": prompt,
         "image_size": IMAGE_SIZES[request.aspect],
-        "num_images": 1,
+        "num_images": request.num_images,
         "enable_safety_checker": True,
     }
     return await _paid_submit(http_request, request.job_id, "image", payload)
+
+
+@app.post("/image/edit")
+async def edit_image(request: ImageEditRequest, http_request: Request):
+    """Cambia una imagen con una instrucción («ponle un sombrero», «hazlo de noche»)."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    payload = {
+        "prompt": request.prompt.strip(),
+        "image_url": _https_image(request.image),
+        "num_images": 1,
+        "output_format": "jpeg",
+        "safety_tolerance": "2",
+    }
+    return await _paid_submit(http_request, request.job_id, "image_edit", payload)
+
+
+@app.post("/image/remove-background")
+async def remove_background(request: BackgroundRequest, http_request: Request):
+    """Quita el fondo y devuelve un PNG transparente."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    payload = {"image_url": _https_image(request.image), "output_format": "png"}
+    return await _paid_submit(http_request, request.job_id, "bg", payload)
 
 
 @app.post("/voice")

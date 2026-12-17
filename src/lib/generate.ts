@@ -5,18 +5,23 @@ import { chargeJob, getAccessToken, insertJob, refundJob, type Profile } from ".
 
 export const API_URL = "https://somber-ai-studio-api.onrender.com";
 
-export type PaidKind = "image" | "voice" | "i2v";
-type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v";
+export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg";
+type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg";
 
-export type PaidResult = { url: string; profile?: Profile };
+export type PaidResult = { url: string; urls: string[]; profile?: Profile };
 
 /** Error de la API con su código HTTP; `message` es una clave de traducción (err.*) o el texto del servidor. */
 export class ApiError extends Error {
   constructor(message: string, public status: number | null = null) { super(message); }
 }
 
-const ENDPOINT: Record<PaidKind, string> = { image: "/image", voice: "/voice", i2v: "/image-to-video" };
-const REASON: Record<PaidKind, string> = { image: "story_image", voice: "story_voice", i2v: "story_video" };
+const ENDPOINT: Record<PaidKind, string> = {
+  image: "/image", voice: "/voice", i2v: "/image-to-video", edit: "/image/edit", bg: "/image/remove-background",
+};
+const REASON: Record<PaidKind, string> = {
+  image: "image", voice: "story_voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
+};
+const DEFAULT_FAL: Record<PaidKind, FalKind> = { image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg" };
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await getAccessToken();
@@ -72,7 +77,7 @@ export async function paidGenerate(
   try {
     const start = await apiPost<{ request_id?: string; tipo?: FalKind }>(ENDPOINT[kind], { ...body, job_id: job.id }, signal);
     if (!start.request_id) throw new ApiError("err.failed");
-    const falKind: FalKind = start.tipo || (kind === "voice" ? "tts" : kind);
+    const falKind: FalKind = start.tipo || DEFAULT_FAL[kind];
     for (let i = 0; i < 180; i++) {
       await sleep(i < 3 ? 2000 : 4000, signal);
       const r = await fetch(
@@ -83,7 +88,8 @@ export async function paidGenerate(
       const d = await r.json();
       const url: string | null = d.audio_url || d.video_url || d.image_url || null;
       const status = String(d.estado || "").toUpperCase();
-      if (url) return { url, profile };
+      const urls: string[] = Array.isArray(d.image_urls) && d.image_urls.length ? d.image_urls : url ? [url] : [];
+      if (url) return { url, urls, profile };
       if (["FAILED", "CANCELLED", "ERROR"].includes(status)) throw new ApiError("err.failed");
     }
     throw new ApiError("err.timeout");

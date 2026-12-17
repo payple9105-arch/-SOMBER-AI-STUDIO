@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen, ImagePlus,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -9,6 +9,7 @@ import {
   insertJob, updateJob, listMyJobs, type Profile, type JobRow,
 } from "./lib/supabase";
 import StoryStudio from "./stories/StoryStudio";
+import ImageCreator from "./images/ImageCreator";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
 
@@ -27,6 +28,7 @@ const NAV = [
   ["Inicio", "Inicio"],
   ["Asistente", "Asistente IA"],
   ["Crear video", "Crear video"],
+  ["Imagenes", "Crear imagen"],
   ["Imagen a Video", "Imagen a video"],
   ["Anime", "Anime Studio"],
   ["Historias", "Historias largas"],
@@ -39,7 +41,7 @@ const NAV = [
 ] as const;
 
 const ICONS: Record<string, LucideIcon> = {
-  Inicio: LayoutGrid, Asistente: MessageSquare, "Crear video": Clapperboard, "Imagen a Video": ImageIcon,
+  Inicio: LayoutGrid, Asistente: MessageSquare, "Crear video": Clapperboard, Imagenes: ImagePlus, "Imagen a Video": ImageIcon,
   Anime: Brush, Historias: BookOpen, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
   Planes: CreditCard, Cuenta: User,
 };
@@ -50,7 +52,7 @@ const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
-const TOOLS = ["Asistente", "Crear video", "Imagen a Video", "Anime", "Historias", "Editor"] as const;
+const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Editor"] as const;
 
 const FILTERS: Record<string, string> = {
   Glow: "drop-shadow(0 0 12px rgba(139,124,255,.6))", Blur: "blur(2px)",
@@ -752,6 +754,15 @@ export default function App() {
             </div>
           ) : null}
 
+          {screen === "Imagenes" ? (
+            <ImageCreator
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              onAnimate={(url) => { setI2vImage(url); setApiResult(null); setPrompt(""); go("Imagen a Video"); }}
+            />
+          ) : null}
+
           {screen === "Historias" ? (
             <StoryStudio
               loggedIn={!!sessionEmail && supabaseConfigured}
@@ -881,6 +892,7 @@ export default function App() {
                 <button className="btn wide" onClick={() => setScreen("Entrar")}>{t("auth.login")}</button>
               )}
               <div className="links">
+                <button className="link" onClick={() => setScreen("Proyectos")}>{t("account.myProjects")}</button>
                 <button className="link" onClick={() => setScreen("Términos")}>{t("account.terms")}</button>
                 <button className="link" onClick={() => setScreen("Privacidad")}>{t("account.privacy")}</button>
                 <button className="link" onClick={() => setScreen("Soporte")}>{t("account.support")}</button>
@@ -909,7 +921,7 @@ export default function App() {
       </div>
 
       <nav className="mobile">
-        {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["Crear video","mnav.Crear video"],["Historias","mnav.Historias"],["Proyectos","mnav.Proyectos"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>(
+        {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["Crear video","mnav.Crear video"],["Imagenes","mnav.Imagenes"],["Historias","mnav.Historias"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>(
           <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>
             {(() => { const I = ICONS[id]; return I ? <I size={20} strokeWidth={1.8} aria-hidden /> : null; })()}
             <span>{t(label)}</span>
