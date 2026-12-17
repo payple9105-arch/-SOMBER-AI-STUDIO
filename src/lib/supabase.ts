@@ -4,7 +4,7 @@ import { createClient, type Session, type User } from "@supabase/supabase-js";
 // (van en el JS de la web); la seguridad está en RLS (supabase/001_schema.sql).
 // Se pueden sobrescribir con VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY.
 const DEFAULT_URL = "https://gdamdrgrtcncuwzmqiub.supabase.co";
-const DEFAULT_KEY = "sb_publishable_NbS7gpKngLZ2JsHWUIHZQw_PXoeV1zA";
+const DEFAULT_KEY = "sb_publishable_0ODE0mJrtEqhIKqtwLWjXQ_ISMdhq1v";
 
 const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined) || DEFAULT_URL;
 const anon = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) || DEFAULT_KEY;
