@@ -95,7 +95,7 @@ class GenerateTests(unittest.TestCase):
         fal.assert_not_called()
 
     def test_job_cannot_be_reused(self) -> None:
-        async def ok(kind, payload):
+        async def ok(kind, payload, model=None):
             return {"estado": "procesando", "tipo": kind, "request_id": "req-1"}
 
         with mock.patch.object(server, "_fal_submit", ok):
@@ -108,7 +108,7 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(second.status_code, 402)
 
     def test_fal_failure_refunds(self) -> None:
-        async def fail(kind, payload):
+        async def fail(kind, payload, model=None):
             raise HTTPException(status_code=502, detail="rechazado")
 
         with mock.patch.object(server, "_fal_submit", fail):
@@ -127,7 +127,7 @@ class GenerateTests(unittest.TestCase):
         fal.assert_not_called()
 
     def test_image_paid_ok(self) -> None:
-        async def ok(kind, payload):
+        async def ok(kind, payload, model=None):
             return {"estado": "procesando", "tipo": kind, "request_id": "img-1"}
 
         with mock.patch.object(server, "_fal_submit", ok):

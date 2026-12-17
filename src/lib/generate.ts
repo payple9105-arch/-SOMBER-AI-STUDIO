@@ -6,9 +6,14 @@ import { chargeJob, getAccessToken, insertJob, refundJob, type Profile } from ".
 export const API_URL = "https://somber-ai-studio-api.onrender.com";
 
 export type PaidKind = "image" | "voice" | "i2v";
-type FalKind = "image" | "image_ref" | "tts" | "i2v";
+type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v";
 
 export type PaidResult = { url: string; profile?: Profile };
+
+/** Error de la API con su código HTTP; `message` es una clave de traducción (err.*) o el texto del servidor. */
+export class ApiError extends Error {
+  constructor(message: string, public status: number | null = null) { super(message); }
+}
 
 const ENDPOINT: Record<PaidKind, string> = { image: "/image", voice: "/voice", i2v: "/image-to-video" };
 const REASON: Record<PaidKind, string> = { image: "story_image", voice: "story_voice", i2v: "story_video" };
@@ -22,9 +27,9 @@ export async function apiDetail(r: Response): Promise<string> {
   try {
     const d = await r.json();
     const det = d?.detail;
-    return typeof det === "string" ? det : det?.mensaje || `El servidor respondió ${r.status}.`;
+    return typeof det === "string" ? det : det?.mensaje || "err.server";
   } catch {
-    return `El servidor respondió ${r.status}.`;
+    return "err.server";
   }
 }
 
@@ -35,7 +40,7 @@ export async function apiPost<T>(path: string, body: unknown, signal?: AbortSign
     body: JSON.stringify(body),
     signal,
   });
-  if (!r.ok) throw new Error(await apiDetail(r));
+  if (!r.ok) throw new ApiError(await apiDetail(r), r.status);
   return (await r.json()) as T;
 }
 
@@ -62,11 +67,11 @@ export async function paidGenerate(
   } catch (e) {
     try { await refundJob(job.id, e instanceof Error ? e.message : "error"); } catch { /* nada que devolver */ }
     const msg = e instanceof Error ? e.message : String(e);
-    throw new Error(msg.includes("insuficientes") ? "No te quedan créditos." : msg);
+    throw new ApiError(msg.includes("insuficientes") ? "err.noCredits" : msg);
   }
   try {
     const start = await apiPost<{ request_id?: string; tipo?: FalKind }>(ENDPOINT[kind], { ...body, job_id: job.id }, signal);
-    if (!start.request_id) throw new Error("La API no devolvió un identificador.");
+    if (!start.request_id) throw new ApiError("err.failed");
     const falKind: FalKind = start.tipo || (kind === "voice" ? "tts" : kind);
     for (let i = 0; i < 180; i++) {
       await sleep(i < 3 ? 2000 : 4000, signal);
@@ -79,9 +84,9 @@ export async function paidGenerate(
       const url: string | null = d.audio_url || d.video_url || d.image_url || null;
       const status = String(d.estado || "").toUpperCase();
       if (url) return { url, profile };
-      if (["FAILED", "CANCELLED", "ERROR"].includes(status)) throw new Error(d.mensaje || "La generación falló.");
+      if (["FAILED", "CANCELLED", "ERROR"].includes(status)) throw new ApiError("err.failed");
     }
-    throw new Error("La generación tardó demasiado.");
+    throw new ApiError("err.timeout");
   } catch (e) {
     // Si la API no llegó a reclamar el trabajo, esto devuelve el crédito; si lo reclamó,
     // el propio servidor lo devuelve al confirmar el fallo y esto no hace nada.

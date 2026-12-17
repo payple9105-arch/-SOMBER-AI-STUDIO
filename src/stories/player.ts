@@ -86,7 +86,7 @@ export class StoryPlayer {
 
   constructor(private canvas: HTMLCanvasElement, private scenes: PlayerScene[]) {
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Tu navegador no puede dibujar el vídeo.");
+    if (!ctx) throw new Error("view.noCanvas");
     this.ctx = ctx;
   }
 
@@ -274,8 +274,8 @@ export class StoryPlayer {
 
   /** Graba la historia entera en tiempo real y devuelve el archivo de vídeo. */
   async record(onTick?: (t: number) => void, signal?: AbortSignal): Promise<{ blob: Blob; ext: string }> {
-    if (!this.canExport) throw new Error("Algunas imágenes no permiten grabarse desde el navegador. Regenera esas escenas.");
-    if (typeof MediaRecorder === "undefined" || !this.canvas.captureStream) throw new Error("Tu navegador no puede grabar vídeo. Prueba con Chrome.");
+    if (!this.canExport) throw new Error("view.tainted");
+    if (typeof MediaRecorder === "undefined" || !this.canvas.captureStream) throw new Error("view.noRecorder");
     this.ensureAudio();
     // Conectar todos los audios antes de grabar para que entren en la pista.
     for (const [, m] of this.media) if (m.audio) this.wire(m.audio);

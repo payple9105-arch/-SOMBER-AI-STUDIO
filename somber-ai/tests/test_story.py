@@ -44,9 +44,11 @@ class PaidPatches(unittest.TestCase):
     def setUp(self) -> None:
         server._hits.clear()
         self.submitted: list[tuple[str, dict]] = []
+        self.models: list[str | None] = []
 
-        async def paid(http_request, job_id, kind, payload):
+        async def paid(http_request, job_id, kind, payload, model=None):
             self.submitted.append((kind, payload))
+            self.models.append(model)
             return {"estado": "procesando", "tipo": kind, "request_id": "r1"}
 
         self.patches = [mock.patch.object(server, "_paid_submit", paid), mock.patch.object(server, "_current_user", fake_user)]
@@ -87,6 +89,21 @@ class ImageAndVoiceTests(PaidPatches):
         r = self.client.post("/voice", json={"text": "Había una vez", "voice": "em_alex", "job_id": JOB}, headers=AUTH)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.submitted[0], ("tts", {"prompt": "Había una vez", "voice": "em_alex", "speed": 1.0}))
+
+    def test_voice_languages_pick_their_model(self) -> None:
+        for voice in ("af_heart", "pf_dora", "ff_siwis", "im_nicola"):
+            self.client.post("/voice", json={"text": "Hi", "voice": voice, "job_id": JOB}, headers=AUTH)
+        self.assertEqual(self.models, [
+            "fal-ai/kokoro/american-english", "fal-ai/kokoro/brazilian-portuguese",
+            "fal-ai/kokoro/french", "fal-ai/kokoro/italian",
+        ])
+        self.assertTrue(all(k == "tts" for k, _ in self.submitted))
+
+    def test_german_voice_uses_elevenlabs(self) -> None:
+        r = self.client.post("/voice", json={"text": "Es war einmal", "voice": "Daniel", "speed": 2.0, "job_id": JOB}, headers=AUTH)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.submitted[0], ("tts_el", {"text": "Es war einmal", "voice": "Daniel", "speed": 1.2}))
+        self.assertEqual(self.models[0], "fal-ai/elevenlabs/tts/multilingual-v2")
 
     def test_voice_rejects_unknown(self) -> None:
         r = self.client.post("/voice", json={"text": "Hola", "voice": "otra", "job_id": JOB}, headers=AUTH)
@@ -159,6 +176,16 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(r.status_code, 401)
         self.assertEqual(self.calls, [])
 
+    def test_story_language_in_prompts(self) -> None:
+        self.client.post("/story/outline", json={"idea": "Ein Mädchen und ein Leuchtturm", "minutes": 3, "lang": "de"}, headers=AUTH)
+        self.client.post("/story/chapter", json={"title": "T", "chapters": [{"title": "A", "summary": "a"}], "index": 0, "lang": "fr"}, headers=AUTH)
+        self.assertIn("Idioma de la historia: Deutsch", self.calls[0]["content"])
+        self.assertIn("Idioma de la historia: français", self.calls[1]["content"])
+
+    def test_unknown_language_rejected(self) -> None:
+        r = self.client.post("/story/outline", json={"idea": "una idea bastante larga", "minutes": 3, "lang": "xx"}, headers=AUTH)
+        self.assertEqual(r.status_code, 422)
+
     def test_minutes_capped_at_25(self) -> None:
         r = self.client.post("/story/outline", json={"idea": "una idea bastante larga", "minutes": 26}, headers=AUTH)
         self.assertEqual(r.status_code, 422)
@@ -196,6 +223,21 @@ class LlmBodyTests(unittest.TestCase):
         self.assertEqual(out, '{"scenes": []}')
         self.assertEqual(sent["body"]["output_config"], {"format": {"type": "json_schema", "schema": {"type": "object"}}})
         self.assertEqual(sent["timeout"], 99)
+
+
+class ChatLangTests(unittest.TestCase):
+    def test_chat_answers_in_app_language(self) -> None:
+        seen = {}
+
+        async def llm(system, messages, max_tokens=800, schema=None, timeout=60.0):
+            seen["system"] = system
+            return "Hallo!"
+
+        server._hits.clear()
+        with mock.patch.object(server, "_llm", llm):
+            r = TestClient(server.app).post("/chat", json={"messages": [{"role": "user", "content": "hola"}], "lang": "de"})
+        self.assertEqual(r.json(), {"reply": "Hallo!"})
+        self.assertIn("responde en Deutsch", seen["system"])
 
 
 if __name__ == "__main__":
