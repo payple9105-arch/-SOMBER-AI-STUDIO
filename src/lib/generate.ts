@@ -5,10 +5,11 @@ import { chargeJob, getAccessToken, insertJob, refundJob, type Profile } from ".
 
 export const API_URL = "https://somber-ai-studio-api.onrender.com";
 
-export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg";
-type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg";
+export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg" | "captions" | "music" | "upscale";
+type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg" | "stt" | "music" | "upscale";
+export type Caption = { start: number; end: number; text: string };
 
-export type PaidResult = { url: string; urls: string[]; profile?: Profile };
+export type PaidResult = { url: string; urls: string[]; profile?: Profile; captions?: Caption[]; text?: string };
 
 /** Error de la API con su código HTTP; `message` es una clave de traducción (err.*) o el texto del servidor. */
 export class ApiError extends Error {
@@ -17,11 +18,15 @@ export class ApiError extends Error {
 
 const ENDPOINT: Record<PaidKind, string> = {
   image: "/image", voice: "/voice", i2v: "/image-to-video", edit: "/image/edit", bg: "/image/remove-background",
+  captions: "/captions", music: "/music", upscale: "/image/upscale",
 };
 const REASON: Record<PaidKind, string> = {
-  image: "image", voice: "story_voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
+  image: "image", voice: "voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
+  captions: "captions", music: "music", upscale: "upscale",
 };
-const DEFAULT_FAL: Record<PaidKind, FalKind> = { image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg" };
+const DEFAULT_FAL: Record<PaidKind, FalKind> = {
+  image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg", captions: "stt", music: "music", upscale: "upscale",
+};
 
 async function authHeaders(): Promise<Record<string, string>> {
   const token = await getAccessToken();
@@ -90,6 +95,7 @@ export async function paidGenerate(
       const status = String(d.estado || "").toUpperCase();
       const urls: string[] = Array.isArray(d.image_urls) && d.image_urls.length ? d.image_urls : url ? [url] : [];
       if (url) return { url, urls, profile };
+      if (Array.isArray(d.captions)) return { url: "", urls: [], profile, captions: d.captions as Caption[], text: String(d.text || "") };
       if (["FAILED", "CANCELLED", "ERROR"].includes(status)) throw new ApiError("err.failed");
     }
     throw new ApiError("err.timeout");
