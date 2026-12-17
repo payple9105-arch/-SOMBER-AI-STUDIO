@@ -2,15 +2,15 @@
 // describe → 4 imágenes → ábrela en grande → descargar, editar con una frase,
 // quitar el fondo, animarla o crear más con el mismo prompt.
 import { useEffect, useRef, useState } from "react";
-import { Download, Eraser, Film, Copy, RefreshCw, Sparkles, Wand2, X, Shuffle } from "lucide-react";
+import { Download, Eraser, Film, Copy, RefreshCw, Sparkles, Wand2, X, Shuffle, ZoomIn, Scissors } from "lucide-react";
 import { ApiError, paidGenerate } from "../lib/generate";
 import { friendlyError, useI18n, type T } from "../i18n";
 import type { Key } from "../i18n/es";
 import type { Profile } from "../lib/supabase";
 
-type Creation = { id: string; prompt: string; urls: string[]; kind: "create" | "edit" | "bg"; style: string; aspect: string; at: number };
+type Creation = { id: string; prompt: string; urls: string[]; kind: "create" | "edit" | "bg" | "upscale"; style: string; aspect: string; at: number };
 export type ImagePreset = { key: number; prompt: string; style: string | null; aspect: string; sketch: string | null };
-type Props = { loggedIn: boolean; onLogin: () => void; onProfile: (p: Profile) => void; onAnimate: (url: string) => void; preset?: ImagePreset | null };
+type Props = { loggedIn: boolean; onLogin: () => void; onProfile: (p: Profile) => void; onAnimate: (url: string) => void; onEdit: (url: string) => void; preset?: ImagePreset | null };
 
 const HISTORY_KEY = "somber-image-history";
 const STYLES = ["Ninguno", "Cinemático", "Anime", "Acuarela", "Cyberpunk", "Noir", "Digital"] as const;
@@ -44,7 +44,7 @@ async function downloadUrl(url: string, name: string) {
   }
 }
 
-export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, preset }: Props) {
+export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, onEdit, preset }: Props) {
   const { t } = useI18n();
   const [prompt, setPrompt] = useState("");
   const [style, setStyle] = useState<(typeof STYLES)[number]>("Ninguno");
@@ -129,6 +129,17 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, 
       if (r.profile) onProfile(r.profile);
       const item = add({ prompt: c.prompt, urls: [r.url], kind: "bg", style: c.style, aspect: c.aspect });
       setOpen({ c: item, i: 0 });
+    } catch (e) { setNotice(errText(t, e)); } finally { setBusy(""); }
+  }
+
+  async function upscale(c: Creation, url: string) {
+    setBusy("upscale"); setNotice("");
+    try {
+      const r = await paidGenerate("upscale", { image: url, anime: c.style === "Anime" }, `upscale: ${c.prompt}`);
+      if (r.profile) onProfile(r.profile);
+      const item = add({ prompt: c.prompt, urls: [r.url], kind: "upscale", style: c.style, aspect: c.aspect });
+      setOpen({ c: item, i: 0 });
+      setNotice(t("img.upscaled"));
     } catch (e) { setNotice(errText(t, e)); } finally { setBusy(""); }
   }
 
@@ -242,6 +253,8 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, 
                 <button className="btn" onClick={() => void downloadUrl(current, `somber-${open.c.id.slice(0, 8)}-${open.i + 1}.${open.c.kind === "bg" ? "png" : "jpg"}`)}><Download size={16} aria-hidden /> {t("img.download")}</button>
                 <button className="btn-quiet" onClick={() => { setOpen(null); onAnimate(current); }}><Film size={16} aria-hidden /> {t("img.animate")}</button>
                 <button className="btn-quiet" disabled={!!busy} onClick={() => void removeBg(open.c, current)}><Eraser size={16} aria-hidden /> {busy === "bg" ? t("img.working") : t("img.removeBg")}</button>
+                <button className="btn-quiet" disabled={!!busy || open.c.kind === "upscale"} onClick={() => void upscale(open.c, current)}><ZoomIn size={16} aria-hidden /> {busy === "upscale" ? t("img.working") : t("img.upscale")}</button>
+                <button className="btn-quiet" onClick={() => { setOpen(null); onEdit(current); }}><Scissors size={16} aria-hidden /> {t("ed.openInEditor")}</button>
                 <button className="btn-quiet" disabled={!!busy} onClick={() => { const c = open.c; setOpen(null); setPrompt(c.prompt.split(" → ")[0]); void create(c.prompt.split(" → ")[0], c.style as (typeof STYLES)[number], c.aspect as (typeof ASPECTS)[number]); }}><RefreshCw size={16} aria-hidden /> {t("img.more")}</button>
                 <button className="ghost sm" onClick={() => { void navigator.clipboard?.writeText(open.c.prompt).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); }}><Copy size={14} aria-hidden /> {copied ? t("img.copied") : t("img.copy")}</button>
               </div>

@@ -77,6 +77,10 @@ MODELS: dict[str, str] = {
     # Creador de imágenes: editar con una instrucción y quitar el fondo.
     "image_edit": os.getenv("FAL_IMAGE_EDIT_MODEL", "fal-ai/flux-pro/kontext"),
     "bg": os.getenv("FAL_BG_MODEL", "fal-ai/birefnet/v2"),
+    # Editor: subtítulos automáticos, música con IA y mejorar calidad.
+    "stt": os.getenv("FAL_STT_MODEL", "fal-ai/whisper"),
+    "music": os.getenv("FAL_MUSIC_MODEL", "fal-ai/stable-audio"),
+    "upscale": os.getenv("FAL_UPSCALE_MODEL", "fal-ai/esrgan"),
 }
 FAL_MODEL = MODELS["video"]  # compatibilidad
 HTTP_TIMEOUT = 60.0
@@ -109,7 +113,7 @@ TTS_VOICES: dict[str, tuple[str, str]] = {
 }
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
-JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el", "image_edit", "bg"]
+JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el", "image_edit", "bg", "stt", "music", "upscale"]
 
 
 def _client_ip(request: Request) -> str:
@@ -190,8 +194,31 @@ def _extract_media(data: dict[str, Any]) -> tuple[str | None, str | None]:
 
 
 def _extract_audio(data: dict[str, Any]) -> str | None:
-    audio = data.get("audio")
-    return audio.get("url") if isinstance(audio, dict) else None
+    for key in ("audio", "audio_file"):
+        audio = data.get(key)
+        if isinstance(audio, dict) and audio.get("url"):
+            return audio["url"]
+    return None
+
+
+def _extract_captions(data: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Whisper: trozos con [inicio, fin] en segundos → [{start, end, text}]."""
+    chunks = data.get("chunks")
+    if not isinstance(chunks, list):
+        return None
+    out = []
+    for c in chunks:
+        if not isinstance(c, dict):
+            continue
+        text = str(c.get("text", "")).strip()
+        ts = c.get("timestamp")
+        start, end = (ts[0], ts[1]) if isinstance(ts, (list, tuple)) and len(ts) == 2 else (c.get("start"), c.get("end"))
+        if not text or start is None:
+            continue
+        start = float(start)
+        end = float(end) if end is not None else start + 3.0
+        out.append({"start": round(start, 2), "end": round(max(end, start + 0.3), 2), "text": text[:300]})
+    return out
 
 
 async def _fal_status(kind: JobKind, request_id: str) -> dict[str, Any]:
@@ -220,6 +247,10 @@ async def _fal_status(kind: JobKind, request_id: str) -> dict[str, Any]:
                 result["video_url"] = video_url
                 result["image_url"] = image_url
                 result["audio_url"] = _extract_audio(result_data)
+                captions = _extract_captions(result_data)
+                if captions is not None:
+                    result["captions"] = captions
+                    result["text"] = str(result_data.get("text", ""))[:20000]
                 images = result_data.get("images")
                 if isinstance(images, list):
                     result["image_urls"] = [i["url"] for i in images if isinstance(i, dict) and i.get("url")]
@@ -428,6 +459,24 @@ class BackgroundRequest(BaseModel):
     job_id: str = Field(..., pattern=UUID_PATTERN)
 
 
+class CaptionsRequest(BaseModel):
+    audio: str = Field(..., max_length=1000)
+    lang: str | None = Field(default=None, pattern=r"^[a-z]{2,3}$")
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class MusicRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=500)
+    seconds: int = Field(default=30, ge=5, le=47)
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class UpscaleRequest(BaseModel):
+    image: str = Field(..., max_length=1000)
+    anime: bool = False
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
 class VoiceRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=1500)
     voice: str = Field(default="ef_dora")
@@ -570,6 +619,13 @@ def _https_image(url: str) -> str:
     return url
 
 
+def _https_url(url: str) -> str:
+    url = url.strip()
+    if not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="El archivo debe ser una URL https.")
+    return url
+
+
 @app.post("/image")
 async def generate_image(request: ImageRequest, http_request: Request):
     _story_rate_limit(http_request, request.story, request.creator)
@@ -617,6 +673,37 @@ async def remove_background(request: BackgroundRequest, http_request: Request):
     _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
     payload = {"image_url": _https_image(request.image), "output_format": "png"}
     return await _paid_submit(http_request, request.job_id, "bg", payload)
+
+
+@app.post("/captions")
+async def auto_captions(request: CaptionsRequest, http_request: Request):
+    """Subtítulos automáticos: transcribe el audio con marcas de tiempo."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    payload: dict[str, Any] = {"audio_url": _https_url(request.audio), "task": "transcribe", "chunk_level": "segment"}
+    if request.lang:
+        payload["language"] = request.lang
+    return await _paid_submit(http_request, request.job_id, "stt", payload)
+
+
+@app.post("/music")
+async def generate_music(request: MusicRequest, http_request: Request):
+    """Música de fondo a partir de una descripción (hasta 47 s)."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    payload = {"prompt": request.prompt.strip(), "seconds_total": request.seconds}
+    return await _paid_submit(http_request, request.job_id, "music", payload)
+
+
+@app.post("/image/upscale")
+async def upscale_image(request: UpscaleRequest, http_request: Request):
+    """Mejorar calidad: dobla la resolución de una imagen."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    payload = {
+        "image_url": _https_image(request.image),
+        "scale": 2,
+        "model": "RealESRGAN_x4plus_anime_6B" if request.anime else "RealESRGAN_x4plus",
+        "output_format": "png",
+    }
+    return await _paid_submit(http_request, request.job_id, "upscale", payload)
 
 
 @app.post("/voice")

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Download, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -12,6 +12,8 @@ import StoryStudio from "./stories/StoryStudio";
 import ImageCreator, { type ImagePreset } from "./images/ImageCreator";
 import Community from "./community/Community";
 import Activities from "./community/Activities";
+import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
+import VoiceMusic from "./editor/VoiceMusic";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
 
@@ -56,12 +58,7 @@ const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
-const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Actividades", "Editor"] as const;
-
-const FILTERS: Record<string, string> = {
-  Glow: "drop-shadow(0 0 12px rgba(139,124,255,.6))", Blur: "blur(2px)",
-  Neon: "hue-rotate(40deg) saturate(1.6)", "B/N": "grayscale(1)",
-};
+const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Actividades", "Editor", "Voces"] as const;
 
 const GREETING = "__greeting__";
 
@@ -135,14 +132,13 @@ export default function App() {
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [apiOk, setApiOk] = useState<boolean | null>(null);
   const pollRef = useRef<number | null>(null);
-  const [voice, setVoice] = useState("Femenina");
   const [animeOut, setAnimeOut] = useState<"Video" | "Imagen">("Video");
   const [i2vImage, setI2vImage] = useState("");
   const [enhancing, setEnhancing] = useState(false);
-  const [adjust, setAdjust] = useState({ brillo: 100, contraste: 100, saturacion: 100 });
-  const [effect, setEffect] = useState("");
   const [query, setQuery] = useState("");
   const [imagePreset, setImagePreset] = useState<ImagePreset | null>(null);
+  const [editorInbox, setEditorInbox] = useState<InboxItem[]>([]);
+  const sendToEditor = (item: InboxItem) => { setEditorInbox((l) => [...l, item]); go("Editor"); };
 
   const go = (target: Screen) => { setNotice(""); setScreen(target); };
   const [chat, setChat] = useState<ChatMsg[]>([
@@ -427,8 +423,6 @@ export default function App() {
     else setNotice(t("search.none", { q: query.trim() }));
   }
 
-  const editorFilter = `brightness(${adjust.brillo}%) contrast(${adjust.contraste}%) saturate(${adjust.saturacion}%) ${FILTERS[effect] || ""}`.trim();
-  const editorVideo = result?.video_url || files.find((f) => f.type.startsWith("video/"))?.url || "";
 
   const creditsLabel = profile ? (profile.is_creator ? "∞" : String(profile.credits)) : sessionEmail ? "…" : "—";
   const displayName = sessionEmail ? sessionEmail.split("@")[0] : t("common.guest");
@@ -607,7 +601,10 @@ export default function App() {
                     <button className="btn wide" style={{ marginTop: 10 }} onClick={() => { setI2vImage(result.image_url!); setScreen("Imagen a Video"); }}>{t("create.animateThis")}</button>
                   </>
                 ) : result?.video_url ? (
-                  <video className="preview" controls src={result.video_url} />
+                  <>
+                    <video className="preview" controls src={result.video_url} />
+                    <button className="btn wide" style={{ marginTop: 10 }} onClick={() => sendToEditor({ kind: "video", src: result.video_url!, name: prompt.slice(0, 30) || "video" })}><Scissors size={16} aria-hidden /> {t("ed.openInEditor")}</button>
+                  </>
                 ) : (
                   <div className={busy ? "preview empty working" : "preview empty"}>{busy ? t("create.working") : t("create.resultHere")}</div>
                 )}
@@ -710,58 +707,14 @@ export default function App() {
           ) : null}
 
           {screen === "Editor" ? (
-            <div className="editor">
-              <div className="editor-top">
-                <div>
-                  <h1>{t("nav.Editor")}</h1>
-                  <p className="muted">{t("editor.sub")}</p>
-                </div>
-                <div className="editor-actions">
-                  <button className="ghost sm" onClick={() => { setAdjust({ brillo: 100, contraste: 100, saturacion: 100 }); setEffect(""); }}><RotateCcw size={14} aria-hidden /> {t("editor.reset")}</button>
-                  {editorVideo ? (
-                    <a className="btn" href={editorVideo} download="somber-video.mp4" target="_blank" rel="noreferrer"><Download size={16} aria-hidden /> {t("editor.download")}</a>
-                  ) : (
-                    <button className="btn" disabled><Download size={16} aria-hidden /> {t("editor.download")}</button>
-                  )}
-                </div>
-              </div>
-              <div className="editor-body">
-                <div className="editor-lib">
-                  <div className="row-between">
-                    <p className="label">{t("editor.files")}</p>
-                    <label className="btn tiny">{t("editor.import")}
-                      <input hidden type="file" accept="video/*,image/*,audio/*" onChange={(e)=>{const f=e.target.files?.[0];e.target.value="";if(f)saveDeviceFile(f);}} />
-                    </label>
-                  </div>
-                  <div className="lib-list">
-                    {files.map((f)=>(
-                      <button key={f.id} type="button" className="lib-item" onClick={() => { if (f.type.startsWith("video/")) setApiResult({ video_url: f.url }); }}>{f.name}</button>
-                    ))}
-                    {files.length===0 ? <p className="muted small">{t("editor.emptyLib")}</p> : null}
-                  </div>
-                </div>
-                <div className="editor-stage">
-                  {editorVideo ? (
-                    <video className="preview" controls src={editorVideo} style={{ filter: editorFilter }} />
-                  ) : (
-                    <div className="preview empty">{t("editor.empty")}</div>
-                  )}
-                  <p className="muted small">{t("editor.note")}</p>
-                </div>
-                <div className="editor-props">
-                  <p className="label">{t("editor.adjust")}</p>
-                  {([["brillo","editor.brightness"],["contraste","editor.contrast"],["saturacion","editor.saturation"]] as const).map(([k, l]) => (
-                    <label key={k}>{t(l)} <span>{adjust[k]}%</span>
-                      <input type="range" min={0} max={200} value={adjust[k]} onChange={(e) => setAdjust((a) => ({ ...a, [k]: Number(e.target.value) }))} />
-                    </label>
-                  ))}
-                  <p className="label">{t("editor.effects")}</p>
-                  <div className="chips">{Object.keys(FILTERS).map((x)=>(
-                      <button key={x} type="button" className={effect===x?"on":""} onClick={() => setEffect((c) => (c === x ? "" : x))}>{x === "B/N" ? t("editor.bw") : x}</button>
-                    ))}</div>
-                </div>
-              </div>
-            </div>
+            <VideoEditor
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              inbox={editorInbox}
+              onInboxDone={() => setEditorInbox([])}
+              generated={jobs.filter((j) => j.video_url).map((j) => ({ url: j.video_url as string, name: j.prompt.slice(0, 30) }))}
+            />
           ) : null}
 
           {screen === "Imagenes" ? (
@@ -770,6 +723,7 @@ export default function App() {
               onLogin={() => setScreen("Entrar")}
               onProfile={setProfile}
               onAnimate={(url) => { setI2vImage(url); setApiResult(null); setPrompt(""); go("Imagen a Video"); }}
+              onEdit={(url) => sendToEditor({ kind: "image", src: url, name: "imagen" })}
               preset={imagePreset}
             />
           ) : null}
@@ -815,23 +769,12 @@ export default function App() {
           ) : null}
 
           {screen === "Voces" ? (
-            <div className="card narrow-card">
-              <h1>{t("nav.Voces")}</h1>
-              <p className="muted">{t("voices.sub")}</p>
-              <p className="label">{t("voices.ai")}</p>
-              <div className="voice-grid">
-                {([["Masculina","voices.male"],["Femenina","voices.female"],["Clonada","voices.cloned"],["Robot","voices.robot"]] as const).map(([v, k])=>(
-                  <button key={v} type="button" className={voice===v?"voice on":"voice"} onClick={()=>setVoice(v)}>
-                    <Music size={18} aria-hidden />{t(k)}
-                  </button>
-                ))}
-              </div>
-              <p className="label">{t("voices.music")}</p>
-              <div className="chips">{["Épica","Chill","Cyber","Ambient"].map((m)=>(
-                  <button key={m} type="button">{m === "Épica" ? t("voices.epic") : m}</button>
-                ))}</div>
-              <button className="btn wide" disabled>{t("voices.soon")}</button>
-            </div>
+            <VoiceMusic
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              toEditor={sendToEditor}
+            />
           ) : null}
 
           {screen === "Proyectos" ? (
