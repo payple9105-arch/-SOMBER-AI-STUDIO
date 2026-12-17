@@ -90,7 +90,7 @@ MAX_IMAGE_DATA = 10 * 1024 * 1024  # ~10 MB en base64
 # URL y clave publicable son públicas (las usa también la web).
 # SUPABASE_SERVICE_ROLE_KEY es SECRETA: solo como variable de entorno en Render.
 SUPABASE_URL = os.getenv("SUPABASE_URL", "https://gdamdrgrtcncuwzmqiub.supabase.co").rstrip("/")
-SUPABASE_PUBLIC_KEY = os.getenv("SUPABASE_ANON_KEY", "sb_publishable_NbS7gpKngLZ2JsHWUIHZQw_PXoeV1zA")
+SUPABASE_PUBLIC_KEY = os.getenv("SUPABASE_ANON_KEY", "sb_publishable_0ODE0mJrtEqhIKqtwLWjXQ_ISMdhq1v")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 UUID_PATTERN = r"^[0-9a-fA-F-]{36}$"
 
