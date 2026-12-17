@@ -20,6 +20,17 @@ from prompting import (  # noqa: E402
     fal_app_root,
     local_enhance,
 )
+from story import (  # noqa: E402
+    CHAPTER_SCHEMA,
+    OUTLINE_SCHEMA,
+    STORY_CHAPTER_SYSTEM,
+    STORY_OUTLINE_SYSTEM,
+    chapter_user_prompt,
+    outline_user_prompt,
+    parse_json_object,
+    story_chapter_count,
+    words_per_chapter,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("somber-ai")
@@ -57,6 +68,10 @@ MODELS: dict[str, str] = {
     "video": os.getenv("FAL_VIDEO_MODEL", "fal-ai/pixverse/v5.5/text-to-video"),
     "i2v": os.getenv("FAL_I2V_MODEL", "fal-ai/pixverse/v5.5/image-to-video"),
     "image": os.getenv("FAL_IMAGE_MODEL", "fal-ai/flux/schnell"),
+    # Escenas con personajes: usa sus fotos como referencia para que salgan iguales.
+    "image_ref": os.getenv("FAL_IMAGE_REF_MODEL", "fal-ai/flux-pro/kontext/multi"),
+    # Narración en español.
+    "tts": os.getenv("FAL_TTS_MODEL", "fal-ai/kokoro/spanish"),
 }
 FAL_MODEL = MODELS["video"]  # compatibilidad
 HTTP_TIMEOUT = 60.0
@@ -72,9 +87,14 @@ UUID_PATTERN = r"^[0-9a-fA-F-]{36}$"
 
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_HOUR", "20"))
 CHAT_RATE_LIMIT = int(os.getenv("CHAT_RATE_LIMIT_PER_HOUR", "60"))
+# Una historia de 25 min son ~120 escenas (imagen + voz). Cada una cuesta créditos,
+# así que el límite por hora de historias es más alto que el de generación suelta.
+STORY_RATE_LIMIT = int(os.getenv("STORY_RATE_LIMIT_PER_HOUR", "600"))
+STORY_LLM_RATE_LIMIT = int(os.getenv("STORY_LLM_RATE_LIMIT_PER_HOUR", "40"))
+TTS_VOICES = {"ef_dora", "em_alex", "em_santa"}
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
-JobKind = Literal["video", "i2v", "image"]
+JobKind = Literal["video", "i2v", "image", "image_ref", "tts"]
 
 
 def _client_ip(request: Request) -> str:
@@ -154,6 +174,11 @@ def _extract_media(data: dict[str, Any]) -> tuple[str | None, str | None]:
     return video_url, image_url
 
 
+def _extract_audio(data: dict[str, Any]) -> str | None:
+    audio = data.get("audio")
+    return audio.get("url") if isinstance(audio, dict) else None
+
+
 async def _fal_status(kind: JobKind, request_id: str) -> dict[str, Any]:
     _require_fal()
     if not request_id.strip():
@@ -179,6 +204,7 @@ async def _fal_status(kind: JobKind, request_id: str) -> dict[str, Any]:
                 video_url, image_url = _extract_media(result_data)
                 result["video_url"] = video_url
                 result["image_url"] = image_url
+                result["audio_url"] = _extract_audio(result_data)
             elif status in {"FAILED", "CANCELLED"}:
                 result["mensaje"] = "La generación no terminó correctamente."
             return result
@@ -297,14 +323,24 @@ async def _status_with_refund(
     return result
 
 
-async def _llm(system: str, messages: list[dict], max_tokens: int = 800) -> str:
+async def _llm(
+    system: str,
+    messages: list[dict],
+    max_tokens: int = 800,
+    schema: dict[str, Any] | None = None,
+    timeout: float = HTTP_TIMEOUT,
+) -> str:
     if not ANTHROPIC_API_KEY:
         raise HTTPException(
             status_code=503,
             detail="ANTHROPIC_API_KEY no está configurada. Añádela en Render para activar el asistente.",
         )
     try:
-        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+        body: dict[str, Any] = {"model": LLM_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages}
+        if schema is not None:
+            # Salida estructurada: la respuesta es JSON válido con este esquema.
+            body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={
@@ -312,7 +348,7 @@ async def _llm(system: str, messages: list[dict], max_tokens: int = 800) -> str:
                     "anthropic-version": "2023-06-01",
                     "content-type": "application/json",
                 },
-                json={"model": LLM_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages},
+                json=body,
             )
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="El asistente tardó demasiado en responder.")
@@ -323,6 +359,10 @@ async def _llm(system: str, messages: list[dict], max_tokens: int = 800) -> str:
         logger.error("Error del modelo de lenguaje: %s", response.text[:1000])
         raise HTTPException(status_code=502, detail="El asistente no pudo responder ahora.")
     data = response.json()
+    if data.get("stop_reason") == "refusal":
+        raise HTTPException(status_code=422, detail="La IA no puede ayudar con esa idea. Prueba a reformularla.")
+    if data.get("stop_reason") == "max_tokens" and schema is not None:
+        raise HTTPException(status_code=502, detail="La respuesta de la IA quedó incompleta. Inténtalo de nuevo.")
     text = "".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text").strip()
     if not text:
         raise HTTPException(status_code=502, detail="El asistente devolvió una respuesta vacía.")
@@ -349,6 +389,43 @@ class ImageRequest(BaseModel):
     style: str | None = Field(default=None, max_length=60)
     anime: bool = True
     job_id: str = Field(..., pattern=UUID_PATTERN)
+    # Fotos de personajes (https) para mantenerlos iguales en todas las escenas.
+    reference_urls: list[str] = Field(default_factory=list, max_length=4)
+    story: bool = False
+
+
+class VoiceRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=1500)
+    voice: str = Field(default="ef_dora")
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class StoryCharacter(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    description: str = Field(default="", max_length=1000)
+
+
+class OutlineRequest(BaseModel):
+    idea: str = Field(..., min_length=10, max_length=4000)
+    minutes: int = Field(default=3, ge=1, le=25)
+    style: str | None = Field(default=None, max_length=60)
+    characters: list[StoryCharacter] = Field(default_factory=list, max_length=12)
+
+
+class ChapterOutline(BaseModel):
+    title: str = Field(..., max_length=200)
+    summary: str = Field(..., max_length=2000)
+
+
+class ChapterRequest(BaseModel):
+    title: str = Field(..., max_length=200)
+    logline: str = Field(default="", max_length=2000)
+    chapters: list[ChapterOutline] = Field(..., min_length=1, max_length=12)
+    index: int = Field(..., ge=0, le=11)
+    words: int = Field(default=450, ge=60, le=900)
+    style: str | None = Field(default=None, max_length=60)
+    characters: list[StoryCharacter] = Field(default_factory=list, max_length=12)
 
 
 class ChatMessage(BaseModel):
@@ -399,6 +476,7 @@ async def health():
         "version": VERSION,
         "fal_configurado": bool(FAL_KEY),
         "asistente_configurado": bool(ANTHROPIC_API_KEY),
+        "historias": True,
         "creditos_configurados": bool(SUPABASE_SERVICE_KEY),
         "rate_limit_por_hora": RATE_LIMIT,
     }
@@ -438,17 +516,106 @@ async def image_to_video(request: ImageToVideoRequest, http_request: Request):
     return await _paid_submit(http_request, request.job_id, "i2v", payload)
 
 
+def _story_rate_limit(http_request: Request, story: bool) -> None:
+    if story:
+        _check_rate_limit(_client_ip(http_request), "story", STORY_RATE_LIMIT)
+    else:
+        _check_rate_limit(_client_ip(http_request))
+
+
 @app.post("/image")
 async def generate_image(request: ImageRequest, http_request: Request):
-    _check_rate_limit(_client_ip(http_request))
+    _story_rate_limit(http_request, request.story)
     _check_aspect(request.aspect)
+    prompt = build_generation_prompt(request.text, request.style, "anime_image" if request.anime else "image")
+    refs = [u.strip() for u in request.reference_urls if u.strip()]
+    if refs:
+        if any(not u.startswith("https://") or len(u) > 1000 for u in refs):
+            raise HTTPException(status_code=400, detail="Las fotos de personajes deben ser URLs https.")
+        payload: dict[str, Any] = {
+            "prompt": prompt,
+            "image_urls": refs,
+            "aspect_ratio": request.aspect,
+            "num_images": 1,
+            "output_format": "jpeg",
+            "safety_tolerance": "2",
+        }
+        return await _paid_submit(http_request, request.job_id, "image_ref", payload)
     payload = {
-        "prompt": build_generation_prompt(request.text, request.style, "anime_image" if request.anime else "image"),
+        "prompt": prompt,
         "image_size": IMAGE_SIZES[request.aspect],
         "num_images": 1,
         "enable_safety_checker": True,
     }
     return await _paid_submit(http_request, request.job_id, "image", payload)
+
+
+@app.post("/voice")
+async def generate_voice(request: VoiceRequest, http_request: Request):
+    """Narración de una escena (texto a voz en español)."""
+    _check_rate_limit(_client_ip(http_request), "story", STORY_RATE_LIMIT)
+    if request.voice not in TTS_VOICES:
+        raise HTTPException(status_code=400, detail="Voz no disponible.")
+    payload = {"prompt": request.text.strip(), "voice": request.voice, "speed": request.speed}
+    return await _paid_submit(http_request, request.job_id, "tts", payload)
+
+
+@app.post("/story/outline")
+async def story_outline(request: OutlineRequest, http_request: Request):
+    """Divide la idea en capítulos (guion largo, paso 1)."""
+    user_id = await _current_user(http_request)
+    _check_rate_limit(user_id, "story_llm", STORY_LLM_RATE_LIMIT)
+    n = story_chapter_count(request.minutes)
+    text = await _llm(
+        STORY_OUTLINE_SYSTEM,
+        [{"role": "user", "content": outline_user_prompt(request.idea, request.minutes, n, request.style, [c.model_dump() for c in request.characters])}],
+        max_tokens=4000,
+        schema=OUTLINE_SCHEMA,
+        timeout=120.0,
+    )
+    data = parse_json_object(text)
+    chapters = [c for c in data.get("chapters", []) if isinstance(c, dict) and c.get("title")][:12]
+    if not chapters:
+        raise HTTPException(status_code=502, detail="La IA no devolvió capítulos. Inténtalo de nuevo.")
+    return {
+        "title": str(data.get("title", "Historia"))[:120],
+        "logline": str(data.get("logline", ""))[:2000],
+        "chapters": [{"title": str(c["title"])[:200], "summary": str(c.get("summary", ""))[:2000]} for c in chapters],
+        "words_per_chapter": words_per_chapter(request.minutes, len(chapters)),
+    }
+
+
+@app.post("/story/chapter")
+async def story_chapter(request: ChapterRequest, http_request: Request):
+    """Escribe las escenas de un capítulo: narración + descripción visual + personajes."""
+    user_id = await _current_user(http_request)
+    _check_rate_limit(user_id, "story_llm", STORY_LLM_RATE_LIMIT)
+    if request.index >= len(request.chapters):
+        raise HTTPException(status_code=400, detail="Capítulo fuera de rango.")
+    text = await _llm(
+        STORY_CHAPTER_SYSTEM,
+        [{"role": "user", "content": chapter_user_prompt(
+            request.title, request.logline, [c.model_dump() for c in request.chapters], request.index,
+            request.words, request.style, [c.model_dump() for c in request.characters],
+        )}],
+        max_tokens=8000,
+        schema=CHAPTER_SCHEMA,
+        timeout=180.0,
+    )
+    names = {c.name.strip().lower(): c.name for c in request.characters}
+    scenes = []
+    for sc in parse_json_object(text).get("scenes", []):
+        if not isinstance(sc, dict) or not str(sc.get("narration", "")).strip():
+            continue
+        chars = [names[n.strip().lower()] for n in sc.get("characters", []) if isinstance(n, str) and n.strip().lower() in names]
+        scenes.append({
+            "narration": str(sc["narration"]).strip()[:1500],
+            "visual": str(sc.get("visual", "")).strip()[:1500],
+            "characters": chars,
+        })
+    if not scenes:
+        raise HTTPException(status_code=502, detail="La IA no devolvió escenas. Inténtalo de nuevo.")
+    return {"index": request.index, "scenes": scenes[:60]}
 
 
 @app.get("/jobs/{kind}/{request_id}")
