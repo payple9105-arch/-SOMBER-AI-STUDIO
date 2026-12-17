@@ -9,6 +9,8 @@ import {
   insertJob, updateJob, listMyJobs, type Profile, type JobRow,
 } from "./lib/supabase";
 import StoryStudio from "./stories/StoryStudio";
+import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
+import type { Key } from "./i18n/es";
 
 type ApiResult = { estado?: string; mensaje?: string; request_id?: string; video_url?: string | null; image_url?: string | null };
 type JobKind = "video" | "i2v" | "image";
@@ -48,19 +50,14 @@ const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
-const TOOLS = [
-  ["Asistente IA", "Asistente", "Ideas, guiones y prompts"],
-  ["Crear video", "Crear video", "De texto a video"],
-  ["Imagen a video", "Imagen a Video", "Da movimiento a una foto"],
-  ["Anime Studio", "Anime", "Personajes y escenas"],
-  ["Historias largas", "Historias", "Vídeos de hasta 25 min con guion"],
-  ["Editor", "Editor", "Ajusta color y exporta"],
-] as const;
+const TOOLS = ["Asistente", "Crear video", "Imagen a Video", "Anime", "Historias", "Editor"] as const;
 
 const FILTERS: Record<string, string> = {
   Glow: "drop-shadow(0 0 12px rgba(139,124,255,.6))", Blur: "blur(2px)",
   Neon: "hue-rotate(40deg) saturate(1.6)", "B/N": "grayscale(1)",
 };
+
+const GREETING = "__greeting__";
 
 const isImageUrl = (u?: string | null) => !!u && /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u);
 
@@ -69,16 +66,18 @@ function extractPrompt(text: string) {
   return m ? m[1].trim().replace(/^["'`*]+|["'`*]+$/g, "") : "";
 }
 
-async function apiError(r: Response) {
+async function apiError(r: Response, t: T) {
+  let raw = t("err.server", { status: r.status });
   try {
     const d = await r.json();
     const det = d?.detail;
-    return typeof det === "string" ? det : det?.mensaje || `El servidor respondió ${r.status}.`;
-  } catch { return `El servidor respondió ${r.status}.`; }
+    raw = typeof det === "string" ? det : det?.mensaje || raw;
+  } catch { /* sin cuerpo */ }
+  return friendlyError(t, r.status, raw);
 }
 
 // Reduce la foto a 1280 px como máximo para que viaje rápido al servidor.
-function imageToDataUrl(file: File, max = 1280): Promise<string> {
+function imageToDataUrl(file: File, errorText: string, max = 1280): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -90,7 +89,7 @@ function imageToDataUrl(file: File, max = 1280): Promise<string> {
       URL.revokeObjectURL(url);
       resolve(c.toDataURL("image/jpeg", 0.9));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("No se pudo leer la imagen.")); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(errorText)); };
     img.src = url;
   });
 }
@@ -110,6 +109,7 @@ function markGenerateLocal() {
 }
 
 export default function App() {
+  const { t, lang, setLang } = useI18n();
   const [screen, setScreen] = useState<Screen>("Inicio");
   const [prompt, setPrompt] = useState("");
   const [format, setFormat] = useState("9:16");
@@ -139,7 +139,7 @@ export default function App() {
 
   const go = (target: Screen) => { setNotice(""); setScreen(target); };
   const [chat, setChat] = useState<ChatMsg[]>([
-    { role: "assistant", content: "¡Hola! Soy SOMBER, tu asistente creativo. Puedo ayudarte con guiones, personajes de anime, estilos y prompts listos para generar. ¿Qué quieres crear?" },
+    { role: "assistant", content: GREETING },
   ]);
   const [chatInput, setChatInput] = useState("");
   const [chatBusy, setChatBusy] = useState(false);
@@ -194,7 +194,7 @@ export default function App() {
   }, []);
 
   function saveDeviceFile(file: File) {
-    if (file.size > 18 * 1024 * 1024) { setNotice("Archivo demasiado grande (máx. 18 MB)."); return; }
+    if (file.size > 18 * 1024 * 1024) { setNotice(t("err.fileTooBig")); return; }
     const id = crypto.randomUUID();
     const request = indexedDB.open("somber-studio", 1);
     request.onsuccess = () => {
@@ -219,15 +219,15 @@ export default function App() {
       const video: string | null = data.video_url || null;
       const image: string | null = data.image_url || null;
       if (status === "completed" || video || image) {
-        setApiResult((prev) => ({ ...(prev || {}), estado: "completed", video_url: video, image_url: image, mensaje: "Listo" }));
+        setApiResult((prev) => ({ ...(prev || {}), estado: "completed", video_url: video, image_url: image, mensaje: "OK" }));
         if (jobDbId && supabaseConfigured) {
           try { await updateJob(jobDbId, { status: "completed", video_url: video || image || null }); setJobs(await listMyJobs(20)); } catch {}
         }
         if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
         setBusy(false);
-        setNotice(image ? "Imagen lista." : video ? "Video listo." : "Generación completada.");
+        setNotice(image ? t("create.imageReady") : video ? t("create.videoReady") : t("create.done"));
       } else if (status === "failed" || status === "cancelled" || status === "error") {
-        setApiResult((prev) => ({ ...(prev || {}), estado: "error", mensaje: data.detail || data.mensaje || "Falló" }));
+        setApiResult((prev) => ({ ...(prev || {}), estado: "error", mensaje: data.detail || data.mensaje || t("err.failed") }));
         if (jobDbId && supabaseConfigured) {
           try {
             // El servidor ya devolvió el crédito al confirmar el fallo; esto solo refresca.
@@ -237,25 +237,25 @@ export default function App() {
         }
         if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
         setBusy(false);
-        setNotice("La generación falló. Intenta de nuevo.");
+        setNotice(t("create.failed"));
       }
     } catch {}
   }
 
   async function handleEnhance(kind: "video" | "anime" | "image") {
-    if (prompt.trim().length < 3) { setNotice("Escribe primero una idea corta."); return; }
+    if (prompt.trim().length < 3) { setNotice(t("create.needIdea")); return; }
     setEnhancing(true); setNotice("");
     try {
       const r = await fetch(`${API_URL}/enhance`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: prompt.trim(), kind, style: look }),
+        body: JSON.stringify({ text: prompt.trim(), kind, style: look, lang }),
       });
-      if (!r.ok) throw new Error(await apiError(r));
+      if (!r.ok) throw new Error(await apiError(r, t));
       const d = await r.json();
       if (d.prompt) setPrompt(String(d.prompt).slice(0, 2000));
-      setNotice(d.fuente === "ia" ? "Prompt mejorado con IA. Revísalo y genera." : "Prompt mejorado. Revísalo y genera.");
+      setNotice(d.fuente === "ia" ? t("create.enhancedAI") : t("create.enhanced"));
     } catch (e) {
-      setNotice(e instanceof Error ? e.message : "No se pudo mejorar el prompt.");
+      setNotice(e instanceof Error ? e.message : t("create.enhanceFail"));
     } finally { setEnhancing(false); }
   }
 
@@ -267,31 +267,31 @@ export default function App() {
     try {
       const r = await fetch(`${API_URL}/chat`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next.slice(1).slice(-20) }),
+        body: JSON.stringify({ messages: next.slice(1).slice(-20), lang }),
       });
-      if (!r.ok) throw new Error(await apiError(r));
+      if (!r.ok) throw new Error(await apiError(r, t));
       const d = await r.json();
       setChat((c) => [...c, { role: "assistant", content: String(d.reply || "…") }]);
     } catch (e) {
-      setChat((c) => [...c, { role: "assistant", content: `⚠️ ${e instanceof Error ? e.message : "No pude responder ahora."}` }]);
+      setChat((c) => [...c, { role: "assistant", content: `⚠️ ${e instanceof Error ? e.message : t("chat.fail")}` }]);
     } finally { setChatBusy(false); }
   }
 
   function applyPrompt(p: string, target: Screen) {
-    setPrompt(p.slice(0, 2000)); setNotice("Prompt copiado desde el asistente."); setScreen(target);
+    setPrompt(p.slice(0, 2000)); setNotice(t("create.fromAssistant")); setScreen(target);
   }
 
   async function handleI2vFile(file: File) {
     saveDeviceFile(file);
-    try { setI2vImage(await imageToDataUrl(file)); }
-    catch (e) { setNotice(e instanceof Error ? e.message : "No se pudo leer la imagen."); }
+    try { setI2vImage(await imageToDataUrl(file, t("err.readImage"))); }
+    catch (e) { setNotice(e instanceof Error ? e.message : t("err.readImage")); }
   }
 
   async function handleCreate(kind: CreateKind) {
-    if (prompt.trim().length < 8) { setNotice("Escribe una descripción un poco más larga."); return; }
-    if (kind === "i2v" && !i2vImage) { setNotice("Sube primero una imagen."); return; }
-    if (!canGenerateLocal()) { setNotice(`Límite de ${RATE_MAX} generaciones por hora.`); return; }
-    if (supabaseConfigured && !sessionEmail) { setNotice("Entra con tu cuenta para generar."); setScreen("Entrar"); return; }
+    if (prompt.trim().length < 8) { setNotice(t("create.longer")); return; }
+    if (kind === "i2v" && !i2vImage) { setNotice(t("create.needImage")); return; }
+    if (!canGenerateLocal()) { setNotice(t("create.localLimit", { n: RATE_MAX })); return; }
+    if (supabaseConfigured && !sessionEmail) { setNotice(t("create.loginToGen")); setScreen("Entrar"); return; }
     setNotice(""); setApiResult(null); setBusy(true);
     const text = prompt.trim();
     const duration = parseInt(seconds, 10) || 5;
@@ -317,7 +317,7 @@ export default function App() {
           const msg = e instanceof Error ? e.message : String(e);
           if (jobDbId) { try { await refundJob(jobDbId, msg); } catch {} }
           setBusy(false);
-          setNotice(msg.includes("insuficientes") ? "No te quedan créditos." : msg);
+          setNotice(friendlyError(t, null, msg));
           return;
         }
       }
@@ -328,9 +328,9 @@ export default function App() {
         body: JSON.stringify({ ...body, job_id: jobDbId }),
       });
       if (!response.ok) {
-        const msg = await apiError(response);
+        const msg = await apiError(response, t);
         if (jobDbId) { try { setProfile(await refundJob(jobDbId, msg)); } catch {} }
-        setNotice(response.status === 429 ? "Límite del servidor. Prueba más tarde." : msg);
+        setNotice(msg);
         setBusy(false); return;
       }
       const data = (await response.json()) as ApiResult;
@@ -341,16 +341,16 @@ export default function App() {
       }
       if (data.request_id) {
         const rid = data.request_id;
-        setNotice(kind === "anime_image" ? "Dibujando… unos segundos." : "Generando… 1–2 minutos.");
+        setNotice(kind === "anime_image" ? t("create.drawing") : t("create.wait"));
         if (pollRef.current) window.clearInterval(pollRef.current);
         pollRef.current = window.setInterval(() => void pollJob(jobKind, rid, jobDbId), kind === "anime_image" ? 2500 : 4000);
         void pollJob(jobKind, rid, jobDbId);
       } else {
         setBusy(false);
-        setNotice(data.estado === "error" ? "No se pudo procesar." : "Instrucción recibida.");
+        setNotice(data.estado === "error" ? t("create.notProcessed") : t("create.received"));
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : "No pudimos conectar.";
+      const msg = error instanceof Error ? error.message : t("err.connect");
       if (jobDbId) { try { setProfile(await refundJob(jobDbId, msg)); } catch {} }
       setNotice(msg);
       setBusy(false);
@@ -359,13 +359,13 @@ export default function App() {
 
   async function handleAuth(event: React.FormEvent) {
     event.preventDefault();
-    if (!email.includes("@") || password.length < 8) { setNotice("Correo y contraseña de al menos 8 caracteres."); return; }
-    if (!supabase) { setSessionEmail(email); setNotice("Sesión local."); setScreen("Inicio"); return; }
+    if (!email.includes("@") || password.length < 8) { setNotice(t("auth.invalidForm")); return; }
+    if (!supabase) { setSessionEmail(email); setNotice(t("auth.local")); setScreen("Inicio"); return; }
     setBusy(true); setNotice("");
     // Si Supabase no responde, avisamos en vez de dejar el botón colgado.
     const withTimeout = <T,>(p: Promise<T>) => Promise.race([
       p,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("El servidor de cuentas no responde. Inténtalo en un momento.")), 20000)),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error(t("auth.timeout"))), 20000)),
     ]);
     try {
       if (modeAuth === "register") {
@@ -375,14 +375,14 @@ export default function App() {
         }));
         if (error) throw error;
         if (data.user && (data.user.identities?.length ?? 0) === 0) {
-          setNotice("Ese correo ya tiene cuenta. Pulsa «Ya tengo cuenta» para entrar.");
+          setNotice(t("auth.exists"));
         } else if (data.session && data.user) {
           setSessionEmail(data.user.email || email);
           try { setProfile(await fetchProfile(data.user.id)); } catch {}
-          setNotice("Cuenta creada.");
+          setNotice(t("auth.created"));
           setScreen("Inicio");
         } else {
-          setNotice("¡Cuenta creada! Te hemos enviado un correo: abre el enlace para confirmarla y después entra aquí.");
+          setNotice(t("auth.checkEmail"));
           setModeAuth("login");
         }
       } else {
@@ -396,13 +396,13 @@ export default function App() {
         setScreen("Inicio");
       }
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : "No se pudo autenticar.";
-      const es: Record<string, string> = {
-        "Invalid login credentials": "Correo o contraseña incorrectos.",
-        "Email not confirmed": "Aún no has confirmado tu correo. Revisa tu bandeja (y spam).",
-        "User already registered": "Ese correo ya tiene cuenta. Pulsa «Ya tengo cuenta» para entrar.",
+      const msg = e instanceof Error ? e.message : t("auth.failed");
+      const known: Record<string, Key> = {
+        "Invalid login credentials": "auth.badCredentials",
+        "Email not confirmed": "auth.notConfirmed",
+        "User already registered": "auth.exists",
       };
-      setNotice(es[msg] || msg);
+      setNotice(known[msg] ? t(known[msg]) : msg);
     } finally { setBusy(false); }
   }
 
@@ -415,31 +415,37 @@ export default function App() {
     e.preventDefault();
     const q = query.trim().toLowerCase();
     if (!q) return;
-    const hit = NAV.find(([id, label]) => id.toLowerCase().includes(q) || label.toLowerCase().includes(q));
+    const hit = NAV.find(([id, label]) => id.toLowerCase().includes(q) || label.toLowerCase().includes(q) || t(`nav.${id}` as Key).toLowerCase().includes(q));
     if (hit) { go(hit[0]); setQuery(""); }
-    else setNotice(`No hay ninguna sección que coincida con "${query.trim()}".`);
+    else setNotice(t("search.none", { q: query.trim() }));
   }
 
   const editorFilter = `brightness(${adjust.brillo}%) contrast(${adjust.contraste}%) saturate(${adjust.saturacion}%) ${FILTERS[effect] || ""}`.trim();
   const editorVideo = result?.video_url || files.find((f) => f.type.startsWith("video/"))?.url || "";
 
   const creditsLabel = profile ? (profile.is_creator ? "∞" : String(profile.credits)) : sessionEmail ? "…" : "—";
-  const displayName = sessionEmail ? sessionEmail.split("@")[0] : "Invitado";
+  const displayName = sessionEmail ? sessionEmail.split("@")[0] : t("common.guest");
+  const langPicker = (id: string) => (
+    <select id={id} className="lang-select" value={lang} aria-label={t("top.language")} onChange={(e) => setLang(e.target.value as Lang)}>
+      {LANG_CODES.map((l) => <option key={l} value={l}>{LANGS[l]["lang.name"]}</option>)}
+    </select>
+  );
 
   if (screen === "Entrar") {
     return (
       <div className="app center-screen">
         <form className="login" onSubmit={(e) => void handleAuth(e)}>
           <div className="brand-row"><span className="logo-mark">S</span><strong>Somber AI Studio</strong></div>
-          <h1>{modeAuth === "login" ? "Iniciar sesión" : "Crear cuenta"}</h1>
-          <label>Correo<input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></label>
-          <label>Contraseña<input value={password} onChange={(e) => setPassword(e.target.value)} type="password" minLength={8} required /></label>
+          <div className="login-lang">{langPicker("lang-login")}</div>
+          <h1>{modeAuth === "login" ? t("auth.login") : t("auth.register")}</h1>
+          <label>{t("auth.email")}<input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></label>
+          <label>{t("auth.password")}<input value={password} onChange={(e) => setPassword(e.target.value)} type="password" minLength={8} required /></label>
           {notice ? <p className="notice">{notice}</p> : null}
-          <button className="btn wide" disabled={busy}>{busy ? "Espera…" : modeAuth === "login" ? "Entrar" : "Registrarme"}</button>
+          <button className="btn wide" disabled={busy}>{busy ? t("auth.wait") : modeAuth === "login" ? t("common.login") : t("auth.submitRegister")}</button>
           <button type="button" className="link" onClick={() => { setModeAuth((m) => (m === "login" ? "register" : "login")); setNotice(""); }}>
-            {modeAuth === "login" ? "¿No tienes cuenta? Regístrate" : "Ya tengo cuenta"}
+            {modeAuth === "login" ? t("auth.toRegister") : t("auth.toLogin")}
           </button>
-          <button type="button" className="link" onClick={() => { setNotice(""); setScreen("Inicio"); }}>← Volver</button>
+          <button type="button" className="link" onClick={() => { setNotice(""); setScreen("Inicio"); }}>{t("common.backArrow")}</button>
         </form>
       </div>
     );
@@ -453,10 +459,10 @@ export default function App() {
           <strong>Somber<small>AI Studio</small></strong>
         </button>
         <nav>
-          {NAV.map(([id, label]) => (
+          {NAV.map(([id]) => (
             <button key={id} className={screen === id || (id === "Planes" && screen === "Pago") ? "on" : ""} onClick={() => go(id)}>
               {(() => { const I = ICONS[id]; return I ? <I size={17} strokeWidth={1.8} aria-hidden /> : null; })()}
-              <span>{label}</span>
+              <span>{t(`nav.${id}` as Key)}</span>
             </button>
           ))}
         </nav>
@@ -464,11 +470,11 @@ export default function App() {
           <div className="avatar">{displayName.slice(0, 1).toUpperCase()}</div>
           <div>
             <strong>{displayName}</strong>
-            <small>Plan {profile?.plan || planActivo}, {creditsLabel} créditos</small>
+            <small>{t("side.plan", { plan: profile?.plan || planActivo, credits: creditsLabel })}</small>
           </div>
         </div>
         <button className="btn side-cta" onClick={() => setScreen(sessionEmail ? "Planes" : "Entrar")}>
-          {sessionEmail ? "Mejorar plan" : "Entrar"}
+          {sessionEmail ? t("side.upgrade") : t("common.login")}
         </button>
       </aside>
 
@@ -476,13 +482,14 @@ export default function App() {
         <header className="top">
           <form className="search" onSubmit={handleSearch} role="search">
             <Search size={16} aria-hidden />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar herramientas" aria-label="Buscar herramientas" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("top.search")} aria-label={t("top.search")} />
           </form>
           <div className="top-right">
-            <span className={apiOk ? "pill live" : "pill"}>{apiOk === null ? "Conectando" : apiOk ? "Servidor activo" : "Servidor dormido"}</span>
-            <span className="pill">{creditsLabel} créditos</span>
+            <span className={apiOk ? "pill live" : "pill"}>{apiOk === null ? t("top.connecting") : apiOk ? t("top.serverOn") : t("top.serverOff")}</span>
+            <span className="pill">{t("common.credits", { n: creditsLabel })}</span>
+            {langPicker("lang-top")}
             <button className="ghost" onClick={() => setScreen(sessionEmail ? "Cuenta" : "Entrar")}>
-              {sessionEmail ? displayName : "Entrar"}
+              {sessionEmail ? displayName : t("common.login")}
             </button>
           </div>
         </header>
@@ -493,30 +500,30 @@ export default function App() {
               <div className="hero">
                 <img className="hero-img" src={COVERS[3]} alt="" />
                 <div className="hero-copy">
-                  <h1>Lo que imaginas, en movimiento.</h1>
-                  <p>Escribe una idea y Somber la convierte en video, anime o imagen. Si no sabes por dónde empezar, el asistente te ayuda con el guion.</p>
+                  <h1>{t("home.title")}</h1>
+                  <p>{t("home.text")}</p>
                   <div className="hero-actions">
-                    <button className="btn lg" onClick={() => setScreen("Crear video")}>Crear un video</button>
-                    <button className="btn-quiet lg" onClick={() => setScreen("Asistente")}>Hablar con el asistente</button>
+                    <button className="btn lg" onClick={() => setScreen("Crear video")}>{t("home.create")}</button>
+                    <button className="btn-quiet lg" onClick={() => setScreen("Asistente")}>{t("home.talk")}</button>
                   </div>
                 </div>
               </div>
-              <h2>Herramientas</h2>
+              <h2>{t("home.tools")}</h2>
               <div className="tools">
-                {TOOLS.map(([title, target, desc]) => {
+                {TOOLS.map((target) => {
                   const I = ICONS[target];
                   return (
-                    <button key={title} className="tool-card" onClick={() => go(target as Screen)}>
+                    <button key={target} className="tool-card" onClick={() => go(target as Screen)}>
                       <span className="tool-ico">{I ? <I size={20} strokeWidth={1.7} aria-hidden /> : null}</span>
-                      <strong>{title}</strong>
-                      <small>{desc}</small>
+                      <strong>{t(`nav.${target}` as Key)}</strong>
+                      <small>{t(`tool.${target}` as Key)}</small>
                     </button>
                   );
                 })}
               </div>
               {jobs.length > 0 ? (
                 <>
-                  <h2>Proyectos recientes</h2>
+                  <h2>{t("home.recent")}</h2>
                   <div className="grid4">
                     {jobs.slice(0, 4).map((j) => (
                       <article key={j.id} className="card">
@@ -533,64 +540,64 @@ export default function App() {
           {screen === "Crear video" || screen === "Anime" ? (
             <div className="create-layout">
               <div className="create-form card">
-                <h1>{screen === "Anime" ? "Anime Studio" : "Crear video"}</h1>
-                <p className="muted">{screen === "Anime" ? "Crea personajes, escenas y animaciones originales." : "Describe la escena: quién aparece, qué pasa y cómo se ve."}</p>
+                <h1>{screen === "Anime" ? "Anime Studio" : t("create.titleVideo")}</h1>
+                <p className="muted">{screen === "Anime" ? t("create.subAnime") : t("create.subVideo")}</p>
                 {screen === "Anime" ? (
                   <div className="chips out-toggle">{(["Video", "Imagen"] as const).map((o) => (
                     <button key={o} type="button" className={animeOut === o ? "on" : ""} onClick={() => setAnimeOut(o)}>
-                      {o === "Video" ? "Animación" : "Imagen o personaje"}
+                      {o === "Video" ? t("create.outAnimation") : t("create.outImage")}
                     </button>
                   ))}</div>
                 ) : null}
-                <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={screen === "Anime" ? "Ejemplo: Una chica samurái de pelo plateado bajo la lluvia de neón…" : "Ejemplo: Un astronauta en la luna, estilo cinematográfico…"} maxLength={2000} />
+                <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={screen === "Anime" ? t("create.phAnime") : t("create.phVideo")} maxLength={2000} />
                 <div className="prompt-tools">
                   <button type="button" className="ghost sm" disabled={enhancing || busy} onClick={() => void handleEnhance(screen === "Anime" ? (animeOut === "Imagen" ? "image" : "anime") : "video")}>
-                    {enhancing ? "Mejorando…" : <><Sparkles size={14} aria-hidden /> Mejorar con IA</>}
+                    {enhancing ? t("common.improving") : <><Sparkles size={14} aria-hidden /> {t("common.improveAI")}</>}
                   </button>
-                  <button type="button" className="ghost sm" onClick={() => setScreen("Asistente")}><MessageSquare size={14} aria-hidden /> Pedir ideas</button>
+                  <button type="button" className="ghost sm" onClick={() => setScreen("Asistente")}><MessageSquare size={14} aria-hidden /> {t("create.askIdeas")}</button>
                   <span className="char-count">{prompt.length}/2000</span>
                 </div>
-                <p className="label">Estilo</p>
+                <p className="label">{t("common.style")}</p>
                 <div className="styles">
                   {(screen === "Anime" ? ANIME_STYLES : STYLES).map(([name, file]) => (
                     <button key={name} type="button" className={look === name ? "style-card on" : "style-card"} onClick={() => setLook(name)}>
                       <img src={`${base}gallery/${file}.jpg`} alt="" onError={(e) => { (e.target as HTMLImageElement).style.opacity = "0.3"; }} />
-                      <span>{name}</span>
+                      <span>{t(`style.${name}` as Key)}</span>
                     </button>
                   ))}
                 </div>
                 <div className="row3">
                   {screen === "Anime" && animeOut === "Imagen" ? null : (
                   <div>
-                    <p className="label">Duración</p>
+                    <p className="label">{t("common.duration")}</p>
                     <div className="chips">{["5s", "10s"].map((s) => (
                       <button key={s} type="button" className={seconds === s ? "on" : ""} onClick={() => setSeconds(s)}>{s}</button>
                     ))}</div>
                   </div>
                   )}
                   <div>
-                    <p className="label">Formato</p>
+                    <p className="label">{t("common.format")}</p>
                     <div className="chips">{["9:16", "16:9", "1:1"].map((f) => (
                       <button key={f} type="button" className={format === f ? "on" : ""} onClick={() => setFormat(f)}>{f}</button>
                     ))}</div>
                   </div>
                 </div>
                 <button className="btn wide lg" disabled={busy} onClick={() => void handleCreate(screen === "Anime" ? (animeOut === "Imagen" ? "anime_image" : "anime") : "video")}>
-                  {busy ? "Generando…" : screen === "Anime" ? (animeOut === "Imagen" ? "Generar imagen" : "Generar animación") : "Generar video"}
+                  {busy ? t("common.generating") : screen === "Anime" ? (animeOut === "Imagen" ? t("create.genImage") : t("create.genAnimation")) : t("create.genVideo")}
                 </button>
                 {notice ? <p className="notice">{notice}</p> : null}
               </div>
               <div className="preview-pane card">
-                <p className="label">Vista previa</p>
+                <p className="label">{t("common.preview")}</p>
                 {result?.image_url ? (
                   <>
-                    <img className="preview" src={result.image_url} alt="Resultado" />
-                    <button className="btn wide" style={{ marginTop: 10 }} onClick={() => { setI2vImage(result.image_url!); setScreen("Imagen a Video"); }}>Animar esta imagen</button>
+                    <img className="preview" src={result.image_url} alt={t("create.result")} />
+                    <button className="btn wide" style={{ marginTop: 10 }} onClick={() => { setI2vImage(result.image_url!); setScreen("Imagen a Video"); }}>{t("create.animateThis")}</button>
                   </>
                 ) : result?.video_url ? (
                   <video className="preview" controls src={result.video_url} />
                 ) : (
-                  <div className={busy ? "preview empty working" : "preview empty"}>{busy ? "Generando, no cierres esta pantalla" : "El resultado aparecerá aquí"}</div>
+                  <div className={busy ? "preview empty working" : "preview empty"}>{busy ? t("create.working") : t("create.resultHere")}</div>
                 )}
               </div>
             </div>
@@ -599,50 +606,50 @@ export default function App() {
           {screen === "Imagen a Video" ? (
             <div className="create-layout">
               <div className="card create-form">
-                <h1>Imagen a video</h1>
-                <p className="muted">Sube una foto o ilustración y describe cómo debe moverse.</p>
+                <h1>{t("i2v.title")}</h1>
+                <p className="muted">{t("i2v.sub")}</p>
                 <label className="dropzone">
                   <Upload size={22} aria-hidden />
-                  <span>{i2vImage ? "Imagen lista. Toca para cambiarla" : "Elige una imagen de tu dispositivo"}</span>
+                  <span>{i2vImage ? t("i2v.ready") : t("i2v.choose")}</span>
                   <small>JPG, PNG, WEBP</small>
                   <input hidden type="file" accept="image/*" onChange={(e) => {
                     const f = e.target.files?.[0]; e.target.value = "";
                     if (f) void handleI2vFile(f);
                   }} />
                 </label>
-                <p className="label">¿Qué debe pasar en el video?</p>
-                <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Ejemplo: el personaje gira la cabeza y sonríe, el viento mueve su pelo…" maxLength={2000} />
+                <p className="label">{t("i2v.what")}</p>
+                <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t("i2v.ph")} maxLength={2000} />
                 <div className="prompt-tools">
                   <button type="button" className="ghost sm" disabled={enhancing || busy} onClick={() => void handleEnhance(look === "Anime" ? "anime" : "video")}>
-                    {enhancing ? "Mejorando…" : <><Sparkles size={14} aria-hidden /> Mejorar con IA</>}
+                    {enhancing ? t("common.improving") : <><Sparkles size={14} aria-hidden /> {t("common.improveAI")}</>}
                   </button>
                   <span className="char-count">{prompt.length}/2000</span>
                 </div>
                 <div className="row3">
                   <div>
-                    <p className="label">Duración</p>
+                    <p className="label">{t("common.duration")}</p>
                     <div className="chips">{["5s","10s"].map((s)=>(
                       <button key={s} type="button" className={seconds===s?"on":""} onClick={()=>setSeconds(s)}>{s}</button>
                     ))}</div>
                   </div>
                   <div>
-                    <p className="label">Estilo</p>
+                    <p className="label">{t("common.style")}</p>
                     <div className="chips">{["Cine","Anime","Digital"].map((s)=>(
-                      <button key={s} type="button" className={look===s?"on":""} onClick={()=>setLook(s)}>{s}</button>
+                      <button key={s} type="button" className={look===s?"on":""} onClick={()=>setLook(s)}>{t(`style.${s}` as Key)}</button>
                     ))}</div>
                   </div>
                 </div>
-                <button className="btn wide lg" disabled={busy} onClick={() => void handleCreate("i2v")}>{busy ? "Generando…" : "Animar imagen"}</button>
+                <button className="btn wide lg" disabled={busy} onClick={() => void handleCreate("i2v")}>{busy ? t("common.generating") : t("i2v.animate")}</button>
                 {notice ? <p className="notice">{notice}</p> : null}
               </div>
               <div className="preview-pane card">
-                <p className="label">{result?.video_url ? "Resultado" : "Imagen seleccionada"}</p>
+                <p className="label">{result?.video_url ? t("create.result") : t("i2v.selected")}</p>
                 {result?.video_url ? (
                   <video className="preview" controls src={result.video_url} />
                 ) : i2vImage ? (
                   <img className="preview" src={i2vImage} alt="" />
                 ) : (
-                  <div className="preview empty">Sin imagen</div>
+                  <div className="preview empty">{t("common.noImage")}</div>
                 )}
               </div>
             </div>
@@ -652,40 +659,40 @@ export default function App() {
             <div className="card chat-card">
               <div className="row-between">
                 <div>
-                  <h1>Asistente IA</h1>
-                  <p className="muted">Guiones, personajes, estilos y prompts listos para generar.</p>
+                  <h1>{t("chat.title")}</h1>
+                  <p className="muted">{t("chat.sub")}</p>
                 </div>
-                <button className="ghost sm" onClick={() => setChat((c) => c.slice(0, 1))}><RotateCcw size={14} aria-hidden /> Nueva conversación</button>
+                <button className="ghost sm" onClick={() => setChat((c) => c.slice(0, 1))}><RotateCcw size={14} aria-hidden /> {t("chat.new")}</button>
               </div>
               <div className="chat-log" aria-live="polite">
                 {chat.map((m, i) => {
                   const p = m.role === "assistant" ? extractPrompt(m.content) : "";
                   return (
                     <div key={i} className={`bubble ${m.role}`}>
-                      <p>{m.content}</p>
+                      <p>{m.content === GREETING ? t("chat.greeting") : m.content}</p>
                       {p ? (
                         <div className="chips">
-                          <button type="button" onClick={() => applyPrompt(p, "Crear video")}>Usar en video</button>
-                          <button type="button" onClick={() => { setAnimeOut("Video"); applyPrompt(p, "Anime"); }}>Usar en anime</button>
-                          <button type="button" onClick={() => { setAnimeOut("Imagen"); applyPrompt(p, "Anime"); }}>Usar en imagen</button>
+                          <button type="button" onClick={() => applyPrompt(p, "Crear video")}>{t("chat.useVideo")}</button>
+                          <button type="button" onClick={() => { setAnimeOut("Video"); applyPrompt(p, "Anime"); }}>{t("chat.useAnime")}</button>
+                          <button type="button" onClick={() => { setAnimeOut("Imagen"); applyPrompt(p, "Anime"); }}>{t("chat.useImage")}</button>
                         </div>
                       ) : null}
                     </div>
                   );
                 })}
-                {chatBusy ? <div className="bubble assistant"><p>Escribiendo…</p></div> : null}
+                {chatBusy ? <div className="bubble assistant"><p>{t("chat.typing")}</p></div> : null}
                 <div ref={chatEndRef} />
               </div>
               {chat.length <= 1 ? (
                 <div className="chips">
-                  {["Crea un personaje de anime original", "Escribe un guion de 10 segundos para TikTok", "Dame 3 ideas de video cyberpunk"].map((q) => (
+                  {[t("chat.q1"), t("chat.q2"), t("chat.q3")].map((q) => (
                     <button key={q} type="button" onClick={() => void sendChat(q)}>{q}</button>
                   ))}
                 </div>
               ) : null}
               <form className="chat-input" onSubmit={(e) => { e.preventDefault(); void sendChat(); }}>
-                <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Escribe tu mensaje" aria-label="Mensaje" maxLength={4000} />
-                <button className="btn icon" disabled={chatBusy || !chatInput.trim()} aria-label="Enviar"><Send size={18} aria-hidden /></button>
+                <input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder={t("chat.placeholder")} aria-label={t("chat.message")} maxLength={4000} />
+                <button className="btn icon" disabled={chatBusy || !chatInput.trim()} aria-label={t("chat.send")}><Send size={18} aria-hidden /></button>
               </form>
             </div>
           ) : null}
@@ -694,23 +701,23 @@ export default function App() {
             <div className="editor">
               <div className="editor-top">
                 <div>
-                  <h1>Editor</h1>
-                  <p className="muted">Ajusta el color de tu video y descárgalo.</p>
+                  <h1>{t("nav.Editor")}</h1>
+                  <p className="muted">{t("editor.sub")}</p>
                 </div>
                 <div className="editor-actions">
-                  <button className="ghost sm" onClick={() => { setAdjust({ brillo: 100, contraste: 100, saturacion: 100 }); setEffect(""); }}><RotateCcw size={14} aria-hidden /> Restablecer</button>
+                  <button className="ghost sm" onClick={() => { setAdjust({ brillo: 100, contraste: 100, saturacion: 100 }); setEffect(""); }}><RotateCcw size={14} aria-hidden /> {t("editor.reset")}</button>
                   {editorVideo ? (
-                    <a className="btn" href={editorVideo} download="somber-video.mp4" target="_blank" rel="noreferrer"><Download size={16} aria-hidden /> Descargar video</a>
+                    <a className="btn" href={editorVideo} download="somber-video.mp4" target="_blank" rel="noreferrer"><Download size={16} aria-hidden /> {t("editor.download")}</a>
                   ) : (
-                    <button className="btn" disabled><Download size={16} aria-hidden /> Descargar video</button>
+                    <button className="btn" disabled><Download size={16} aria-hidden /> {t("editor.download")}</button>
                   )}
                 </div>
               </div>
               <div className="editor-body">
                 <div className="editor-lib">
                   <div className="row-between">
-                    <p className="label">Archivos</p>
-                    <label className="btn tiny">Importar
+                    <p className="label">{t("editor.files")}</p>
+                    <label className="btn tiny">{t("editor.import")}
                       <input hidden type="file" accept="video/*,image/*,audio/*" onChange={(e)=>{const f=e.target.files?.[0];e.target.value="";if(f)saveDeviceFile(f);}} />
                     </label>
                   </div>
@@ -718,27 +725,27 @@ export default function App() {
                     {files.map((f)=>(
                       <button key={f.id} type="button" className="lib-item" onClick={() => { if (f.type.startsWith("video/")) setApiResult({ video_url: f.url }); }}>{f.name}</button>
                     ))}
-                    {files.length===0 ? <p className="muted small">Importa un video o genera uno para editarlo.</p> : null}
+                    {files.length===0 ? <p className="muted small">{t("editor.emptyLib")}</p> : null}
                   </div>
                 </div>
                 <div className="editor-stage">
                   {editorVideo ? (
                     <video className="preview" controls src={editorVideo} style={{ filter: editorFilter }} />
                   ) : (
-                    <div className="preview empty">Aún no hay video. Genera uno o impórtalo.</div>
+                    <div className="preview empty">{t("editor.empty")}</div>
                   )}
-                  <p className="muted small">Los ajustes se ven en la vista previa. La descarga guarda el video original; la exportación con ajustes llegará pronto.</p>
+                  <p className="muted small">{t("editor.note")}</p>
                 </div>
                 <div className="editor-props">
-                  <p className="label">Ajustes</p>
-                  {([["brillo","Brillo"],["contraste","Contraste"],["saturacion","Saturación"]] as const).map(([k, l]) => (
-                    <label key={k}>{l} <span>{adjust[k]}%</span>
+                  <p className="label">{t("editor.adjust")}</p>
+                  {([["brillo","editor.brightness"],["contraste","editor.contrast"],["saturacion","editor.saturation"]] as const).map(([k, l]) => (
+                    <label key={k}>{t(l)} <span>{adjust[k]}%</span>
                       <input type="range" min={0} max={200} value={adjust[k]} onChange={(e) => setAdjust((a) => ({ ...a, [k]: Number(e.target.value) }))} />
                     </label>
                   ))}
-                  <p className="label">Efectos</p>
+                  <p className="label">{t("editor.effects")}</p>
                   <div className="chips">{Object.keys(FILTERS).map((x)=>(
-                      <button key={x} type="button" className={effect===x?"on":""} onClick={() => setEffect((c) => (c === x ? "" : x))}>{x}</button>
+                      <button key={x} type="button" className={effect===x?"on":""} onClick={() => setEffect((c) => (c === x ? "" : x))}>{x === "B/N" ? t("editor.bw") : x}</button>
                     ))}</div>
                 </div>
               </div>
@@ -757,36 +764,36 @@ export default function App() {
 
           {screen === "Voces" ? (
             <div className="card narrow-card">
-              <h1>Voces y música</h1>
-              <p className="muted">Narración y música para tus videos. Esta función está en preparación.</p>
-              <p className="label">Voces IA</p>
+              <h1>{t("nav.Voces")}</h1>
+              <p className="muted">{t("voices.sub")}</p>
+              <p className="label">{t("voices.ai")}</p>
               <div className="voice-grid">
-                {["Masculina","Femenina","Clonada","Robot"].map((v)=>(
+                {([["Masculina","voices.male"],["Femenina","voices.female"],["Clonada","voices.cloned"],["Robot","voices.robot"]] as const).map(([v, k])=>(
                   <button key={v} type="button" className={voice===v?"voice on":"voice"} onClick={()=>setVoice(v)}>
-                    <Music size={18} aria-hidden />{v}
+                    <Music size={18} aria-hidden />{t(k)}
                   </button>
                 ))}
               </div>
-              <p className="label">Música</p>
+              <p className="label">{t("voices.music")}</p>
               <div className="chips">{["Épica","Chill","Cyber","Ambient"].map((m)=>(
-                  <button key={m} type="button">{m}</button>
+                  <button key={m} type="button">{m === "Épica" ? t("voices.epic") : m}</button>
                 ))}</div>
-              <button className="btn wide" disabled>Disponible pronto</button>
+              <button className="btn wide" disabled>{t("voices.soon")}</button>
             </div>
           ) : null}
 
           {screen === "Proyectos" ? (
             <>
               <div className="row-between">
-                <h1>Mis proyectos</h1>
-                <button className="btn" onClick={() => setScreen("Crear video")}>Nuevo proyecto</button>
+                <h1>{t("nav.Proyectos")}</h1>
+                <button className="btn" onClick={() => setScreen("Crear video")}>{t("projects.new")}</button>
               </div>
               <div className="grid4">
                 {(jobs.length ? jobs.map((j)=>({id:j.id,title:j.prompt.slice(0,32),sub:j.status,src:j.video_url||""})) : [
-                  {id:"1",title:"Mi primer video",sub:"Plantilla",src:COVERS[0]},
-                  {id:"2",title:"Anime Hero",sub:"Plantilla",src:COVERS[3]},
-                  {id:"3",title:"Paisaje épico",sub:"Plantilla",src:COVERS[1]},
-                  {id:"4",title:"Trailer IA",sub:"Plantilla",src:COVERS[2]},
+                  {id:"1",title:t("projects.t1"),sub:t("projects.template"),src:COVERS[0]},
+                  {id:"2",title:"Anime Hero",sub:t("projects.template"),src:COVERS[3]},
+                  {id:"3",title:t("projects.t3"),sub:t("projects.template"),src:COVERS[1]},
+                  {id:"4",title:t("projects.t4"),sub:t("projects.template"),src:COVERS[2]},
                 ]).map((p)=>(
                   <article key={p.id} className="card project">
                     {isImageUrl(p.src) ? <img src={p.src} alt="" /> : p.src ? <video src={p.src} muted /> : <div className="thumb" />}
@@ -799,14 +806,14 @@ export default function App() {
 
           {screen === "Nube" ? (
             <div className="card center-card">
-              <h1>Nube</h1>
-              <p className="muted">Guarda archivos para usarlos en el editor y en Imagen a video.</p>
+              <h1>{t("nav.Nube")}</h1>
+              <p className="muted">{t("cloud.sub")}</p>
               <div className="cloud-ico"><Cloud size={48} strokeWidth={1.4} aria-hidden /></div>
               <label className="btn lg">
-                <Upload size={16} aria-hidden /> Subir archivo
+                <Upload size={16} aria-hidden /> {t("cloud.upload")}
                 <input hidden type="file" accept="video/*,image/*,audio/*" onChange={(e)=>{const f=e.target.files?.[0];e.target.value="";if(f)saveDeviceFile(f);}} />
               </label>
-              <p className="muted small">Por ahora los archivos se guardan solo en este dispositivo.</p>
+              <p className="muted small">{t("cloud.local")}</p>
               <div className="grid4" style={{marginTop:16}}>
                 {files.map((f)=>(
                   <article key={f.id} className="card"><strong>{f.name}</strong><small>{f.type}</small></article>
@@ -817,18 +824,18 @@ export default function App() {
 
           {screen === "Planes" || screen === "Pago" ? (
             <>
-              <h1>Planes y créditos</h1>
-              <p className="muted">Cada generación usa 1 crédito. Los pagos se activarán al terminar la beta.</p>
+              <h1>{t("nav.Planes")}</h1>
+              <p className="muted">{t("plans.sub")}</p>
               <div className="plans">
                 {[
-                  ["Basico","$4.99","100 créditos","Acceso básico","Soporte por email"],
-                  ["Pro","$9.99","500 créditos","Todas las funciones","Soporte prioritario"],
-                  ["Ultra","$19.99","1,000 créditos","Funciones premium","Soporte 24/7"],
+                  ["Basico","$4.99",t("plans.credits",{n:100}),t("plans.basic"),t("plans.emailSupport")],
+                  ["Pro","$9.99",t("plans.credits",{n:500}),t("plans.all"),t("plans.prioritySupport")],
+                  ["Ultra","$19.99",t("plans.credits",{n:"1,000"}),t("plans.premium"),t("plans.support247")],
                 ].map(([name, price, a, b, c]) => (
                   <article key={name} className={name === "Pro" ? "card plan pop" : "card plan"}>
-                    {name === "Pro" ? <span className="badge">Más elegido</span> : null}
+                    {name === "Pro" ? <span className="badge">{t("plans.popular")}</span> : null}
                     <h2>{name}</h2>
-                    <p className="price">{price}<small>/mes</small></p>
+                    <p className="price">{price}<small>{t("plans.month")}</small></p>
                     <ul>
                       <li>{a}</li><li>{b}</li><li>{c}</li>
                     </ul>
@@ -836,8 +843,8 @@ export default function App() {
                       setPlanElegido(name);
                       localStorage.setItem("somber-plan-activa", name);
                       setPlanActivo(name);
-                      setNotice(`Elegiste el plan ${name}. Te avisaremos cuando se puedan hacer pagos.`);
-                    }}>{name === planActivo ? "Plan actual" : `Elegir ${name}`}</button>
+                      setNotice(t("plans.chosen", { name }));
+                    }}>{name === planActivo ? t("plans.current") : t("plans.choose", { name })}</button>
                   </article>
                 ))}
               </div>
@@ -847,58 +854,65 @@ export default function App() {
 
           {screen === "Cuenta" ? (
             <div className="card narrow-card">
-              <h1>Mi cuenta</h1>
+              <h1>{t("account.title")}</h1>
               <div className="profile-row">
                 <div className="avatar lg">{displayName.slice(0,1).toUpperCase()}</div>
                 <div>
                   <strong>{displayName}</strong>
-                  <p className="muted">{sessionEmail || "Sin sesión"}</p>
+                  <p className="muted">{sessionEmail || t("account.noSession")}</p>
                   <span className="pill">{profile?.plan || planActivo}</span>
                 </div>
               </div>
               <div className="stats3">
-                <div><small>Proyectos</small><strong>{jobs.length}</strong></div>
-                <div><small>Videos</small><strong>{jobs.filter((j)=>j.status==="completed").length}</strong></div>
-                <div><small>Créditos</small><strong>{creditsLabel}</strong></div>
+                <div><small>{t("account.projects")}</small><strong>{jobs.length}</strong></div>
+                <div><small>{t("account.videos")}</small><strong>{jobs.filter((j)=>j.status==="completed").length}</strong></div>
+                <div><small>{t("account.credits")}</small><strong>{creditsLabel}</strong></div>
+              </div>
+              <div className="settings">
+                <h2>{t("account.settings")}</h2>
+                <label className="settings-row" htmlFor="lang-settings">
+                  <span><strong>{t("account.language")}</strong><small>{t("account.languageHelp")}</small></span>
+                  {langPicker("lang-settings")}
+                </label>
               </div>
               {sessionEmail ? (
-                <button className="btn wide" onClick={() => void handleLogout()}>Cerrar sesión</button>
+                <button className="btn wide" onClick={() => void handleLogout()}>{t("account.logout")}</button>
               ) : (
-                <button className="btn wide" onClick={() => setScreen("Entrar")}>Iniciar sesión</button>
+                <button className="btn wide" onClick={() => setScreen("Entrar")}>{t("auth.login")}</button>
               )}
               <div className="links">
-                <button className="link" onClick={() => setScreen("Términos")}>Términos</button>
-                <button className="link" onClick={() => setScreen("Privacidad")}>Privacidad</button>
-                <button className="link" onClick={() => setScreen("Soporte")}>Soporte</button>
+                <button className="link" onClick={() => setScreen("Términos")}>{t("account.terms")}</button>
+                <button className="link" onClick={() => setScreen("Privacidad")}>{t("account.privacy")}</button>
+                <button className="link" onClick={() => setScreen("Soporte")}>{t("account.support")}</button>
               </div>
             </div>
           ) : null}
 
           {screen === "Soporte" ? (
             <div className="card narrow-card">
-              <h1>Soporte</h1>
-              <p className="muted">¿Algo no funciona o tienes una idea? Escríbenos y te respondemos.</p>
+              <h1>{t("account.support")}</h1>
+              <p className="muted">{t("support.text")}</p>
               <p><a className="link" href="mailto:payple9105@gmail.com">payple9105@gmail.com</a></p>
-              <button className="btn" onClick={() => setScreen("Inicio")}>Volver</button>
+              <button className="btn" onClick={() => setScreen("Inicio")}>{t("common.back")}</button>
             </div>
           ) : null}
 
           {screen === "Términos" || screen === "Privacidad" ? (
             <div className="card narrow-card">
-              <h1>{screen === "Términos" ? "Términos de uso" : "Privacidad"}</h1>
-              <p className="muted">Beta pública, noviembre de 2026</p>
-              <p>{screen === "Términos" ? "SOMBER AI STUDIO es un servicio en fase beta." : "Guardamos correo, plan y créditos en Supabase."}</p>
-              <button className="btn" onClick={() => setScreen("Inicio")}>Volver</button>
+              <h1>{screen === "Términos" ? t("legal.terms") : t("account.privacy")}</h1>
+              <p className="muted">{t("legal.beta")}</p>
+              <p>{screen === "Términos" ? t("legal.termsText") : t("legal.privacyText")}</p>
+              <button className="btn" onClick={() => setScreen("Inicio")}>{t("common.back")}</button>
             </div>
           ) : null}
         </section>
       </div>
 
       <nav className="mobile">
-        {([["Inicio","Inicio"],["Asistente","IA"],["Crear video","Crear"],["Historias","Historias"],["Proyectos","Proyectos"],["Cuenta","Cuenta"]] as const).map(([id,label])=>(
+        {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["Crear video","mnav.Crear video"],["Historias","mnav.Historias"],["Proyectos","mnav.Proyectos"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>(
           <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>
             {(() => { const I = ICONS[id]; return I ? <I size={20} strokeWidth={1.8} aria-hidden /> : null; })()}
-            <span>{label}</span>
+            <span>{t(label)}</span>
           </button>
         ))}
       </nav>

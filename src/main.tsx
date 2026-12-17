@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { I18nProvider } from "./i18n";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");
@@ -11,6 +12,8 @@ throw new Error("No se encontró el elemento root en index.html");
 
 createRoot(rootElement).render(
   <React.StrictMode>
-    <App />
+    <I18nProvider>
+      <App />
+    </I18nProvider>
   </React.StrictMode>
 );

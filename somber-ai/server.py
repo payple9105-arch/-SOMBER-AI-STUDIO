@@ -22,6 +22,7 @@ from prompting import (  # noqa: E402
 )
 from story import (  # noqa: E402
     CHAPTER_SCHEMA,
+    LANG_NAMES,
     OUTLINE_SCHEMA,
     STORY_CHAPTER_SYSTEM,
     STORY_OUTLINE_SYSTEM,
@@ -72,6 +73,7 @@ MODELS: dict[str, str] = {
     "image_ref": os.getenv("FAL_IMAGE_REF_MODEL", "fal-ai/flux-pro/kontext/multi"),
     # Narración en español.
     "tts": os.getenv("FAL_TTS_MODEL", "fal-ai/kokoro/spanish"),
+    "tts_el": "fal-ai/elevenlabs/tts/multilingual-v2",
 }
 FAL_MODEL = MODELS["video"]  # compatibilidad
 HTTP_TIMEOUT = 60.0
@@ -91,10 +93,19 @@ CHAT_RATE_LIMIT = int(os.getenv("CHAT_RATE_LIMIT_PER_HOUR", "60"))
 # así que el límite por hora de historias es más alto que el de generación suelta.
 STORY_RATE_LIMIT = int(os.getenv("STORY_RATE_LIMIT_PER_HOUR", "600"))
 STORY_LLM_RATE_LIMIT = int(os.getenv("STORY_LLM_RATE_LIMIT_PER_HOUR", "40"))
-TTS_VOICES = {"ef_dora", "em_alex", "em_santa"}
+LangCode = Literal["es", "en", "pt", "fr", "de", "it"]
+# Voz -> (tipo de trabajo, modelo de fal.ai). Kokoro para casi todo; alemán con ElevenLabs.
+TTS_VOICES: dict[str, tuple[str, str]] = {
+    **{v: ("tts", "fal-ai/kokoro/spanish") for v in ("ef_dora", "em_alex", "em_santa")},
+    **{v: ("tts", "fal-ai/kokoro/american-english") for v in ("af_heart", "am_michael", "am_onyx")},
+    **{v: ("tts", "fal-ai/kokoro/brazilian-portuguese") for v in ("pf_dora", "pm_alex", "pm_santa")},
+    **{v: ("tts", "fal-ai/kokoro/french") for v in ("ff_siwis",)},
+    **{v: ("tts", "fal-ai/kokoro/italian") for v in ("if_sara", "im_nicola")},
+    **{v: ("tts_el", "fal-ai/elevenlabs/tts/multilingual-v2") for v in ("Sarah", "Daniel", "George")},
+}
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
-JobKind = Literal["video", "i2v", "image", "image_ref", "tts"]
+JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el"]
 
 
 def _client_ip(request: Request) -> str:
@@ -133,9 +144,9 @@ def _fal_headers() -> dict[str, str]:
     }
 
 
-async def _fal_submit(kind: JobKind, payload: dict[str, Any]) -> dict[str, Any]:
+async def _fal_submit(kind: JobKind, payload: dict[str, Any], model: str | None = None) -> dict[str, Any]:
     _require_fal()
-    url = f"https://queue.fal.run/{MODELS[kind]}"
+    url = f"https://queue.fal.run/{model or MODELS[kind]}"
     try:
         async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
             response = await client.post(url, headers=_fal_headers(), json=payload)
@@ -276,7 +287,9 @@ async def _safe_refund(user_id: str, job_id: str, request_id: str | None, error:
         return False
 
 
-async def _paid_submit(http_request: Request, job_id: str, kind: JobKind, payload: dict[str, Any]) -> dict[str, Any]:
+async def _paid_submit(
+    http_request: Request, job_id: str, kind: JobKind, payload: dict[str, Any], model: str | None = None
+) -> dict[str, Any]:
     """Comprueba sesión y pago en Supabase, envía a fal.ai y devuelve el crédito si falla."""
     _require_fal()
     if not SUPABASE_SERVICE_KEY:
@@ -290,7 +303,7 @@ async def _paid_submit(http_request: Request, job_id: str, kind: JobKind, payloa
     if claimed is not True:
         raise HTTPException(status_code=402, detail="Este trabajo no está pagado o ya se usó.")
     try:
-        result = await _fal_submit(kind, payload)
+        result = await _fal_submit(kind, payload, model)
     except HTTPException as exc:
         await _safe_refund(user_id, job_id, None, str(exc.detail))
         raise
@@ -399,6 +412,7 @@ class VoiceRequest(BaseModel):
     voice: str = Field(default="ef_dora")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     job_id: str = Field(..., pattern=UUID_PATTERN)
+    lang: LangCode | None = None
 
 
 class StoryCharacter(BaseModel):
@@ -411,6 +425,7 @@ class OutlineRequest(BaseModel):
     minutes: int = Field(default=3, ge=1, le=25)
     style: str | None = Field(default=None, max_length=60)
     characters: list[StoryCharacter] = Field(default_factory=list, max_length=12)
+    lang: LangCode = "es"
 
 
 class ChapterOutline(BaseModel):
@@ -426,6 +441,7 @@ class ChapterRequest(BaseModel):
     words: int = Field(default=450, ge=60, le=900)
     style: str | None = Field(default=None, max_length=60)
     characters: list[StoryCharacter] = Field(default_factory=list, max_length=12)
+    lang: LangCode = "es"
 
 
 class ChatMessage(BaseModel):
@@ -435,6 +451,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=40)
+    lang: LangCode | None = None
 
 
 class EnhanceRequest(BaseModel):
@@ -556,8 +573,13 @@ async def generate_voice(request: VoiceRequest, http_request: Request):
     _check_rate_limit(_client_ip(http_request), "story", STORY_RATE_LIMIT)
     if request.voice not in TTS_VOICES:
         raise HTTPException(status_code=400, detail="Voz no disponible.")
-    payload = {"prompt": request.text.strip(), "voice": request.voice, "speed": request.speed}
-    return await _paid_submit(http_request, request.job_id, "tts", payload)
+    kind, model = TTS_VOICES[request.voice]
+    if kind == "tts_el":
+        # ElevenLabs acepta velocidad 0,7–1,2.
+        payload = {"text": request.text.strip(), "voice": request.voice, "speed": max(0.7, min(1.2, request.speed))}
+    else:
+        payload = {"prompt": request.text.strip(), "voice": request.voice, "speed": request.speed}
+    return await _paid_submit(http_request, request.job_id, kind, payload, model)
 
 
 @app.post("/story/outline")
@@ -568,7 +590,7 @@ async def story_outline(request: OutlineRequest, http_request: Request):
     n = story_chapter_count(request.minutes)
     text = await _llm(
         STORY_OUTLINE_SYSTEM,
-        [{"role": "user", "content": outline_user_prompt(request.idea, request.minutes, n, request.style, [c.model_dump() for c in request.characters])}],
+        [{"role": "user", "content": outline_user_prompt(request.idea, request.minutes, n, request.style, [c.model_dump() for c in request.characters], request.lang)}],
         max_tokens=4000,
         schema=OUTLINE_SCHEMA,
         timeout=120.0,
@@ -596,7 +618,7 @@ async def story_chapter(request: ChapterRequest, http_request: Request):
         STORY_CHAPTER_SYSTEM,
         [{"role": "user", "content": chapter_user_prompt(
             request.title, request.logline, [c.model_dump() for c in request.chapters], request.index,
-            request.words, request.style, [c.model_dump() for c in request.characters],
+            request.words, request.style, [c.model_dump() for c in request.characters], request.lang,
         )}],
         max_tokens=8000,
         schema=CHAPTER_SCHEMA,
@@ -634,7 +656,11 @@ async def chat(request: ChatRequest, http_request: Request):
     messages = clean_chat_messages([m.model_dump() for m in request.messages])
     if not messages:
         raise HTTPException(status_code=400, detail="Escribe un mensaje.")
-    reply = await _llm(ASSISTANT_SYSTEM, messages)
+    system = ASSISTANT_SYSTEM
+    if request.lang:
+        name = LANG_NAMES[request.lang]
+        system += f" El usuario tiene la app en {name}: responde en {name} salvo que te escriba en otro idioma."
+    reply = await _llm(system, messages)
     return {"reply": reply}
 
 

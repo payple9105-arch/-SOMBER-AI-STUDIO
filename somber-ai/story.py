@@ -12,7 +12,21 @@ import math
 import re
 from typing import Any
 
-WORDS_PER_MINUTE = 150  # narración en español a ritmo tranquilo
+WORDS_PER_MINUTE = 150  # narración a ritmo tranquilo
+
+LANG_NAMES = {
+    "es": "español",
+    "en": "English",
+    "pt": "português (Brasil)",
+    "fr": "français",
+    "de": "Deutsch",
+    "it": "italiano",
+}
+
+
+def language_line(lang: str | None) -> str:
+    name = LANG_NAMES.get(lang or "", LANG_NAMES["es"])
+    return f"Idioma de la historia: {name}. Escribe el título, los resúmenes y la narración en {name}."
 
 STORY_OUTLINE_SYSTEM = (
     "Eres guionista de SOMBER AI STUDIO. Conviertes la idea de un usuario en la estructura de una "
@@ -94,8 +108,11 @@ def _characters_block(characters: list[dict]) -> str:
     return "Personajes (usa estos nombres exactos):\n" + "\n".join(lines)
 
 
-def outline_user_prompt(idea: str, minutes: int, chapters: int, style: str | None, characters: list[dict]) -> str:
+def outline_user_prompt(
+    idea: str, minutes: int, chapters: int, style: str | None, characters: list[dict], lang: str | None = None
+) -> str:
     return (
+        f"{language_line(lang)}\n"
         f"Duración total: {minutes} minutos de narración.\n"
         f"Número de capítulos: {chapters}.\n"
         f"Estilo visual: {style or 'libre'}.\n"
@@ -112,12 +129,14 @@ def chapter_user_prompt(
     words: int,
     style: str | None,
     characters: list[dict],
+    lang: str | None = None,
 ) -> str:
     plan = "\n".join(
         f"{'>> ' if i == index else ''}{i + 1}. {c['title']}: {c['summary']}" for i, c in enumerate(chapters)
     )
     scenes = max(2, round(words / 32))
     return (
+        f"{language_line(lang)}\n"
         f"Historia: {title}\n{logline}\n\n"
         f"Plan de capítulos (escribe SOLO el marcado con >>):\n{plan}\n\n"
         f"Escribe el capítulo {index + 1} con unas {words} palabras de narración en total, "
