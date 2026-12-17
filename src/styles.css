@@ -385,6 +385,56 @@ img.preview { object-fit: contain; max-height: 520px; }
 .settings-row strong, .settings-row small { display: block; }
 .settings-row small { color: var(--muted); font-size: 13px; margin-top: 2px; }
 
+
+/* ── Crear imagen ──────────────────────────────────────────────────── */
+.creator { display: grid; gap: 16px; max-width: 1000px; margin: 0 auto; width: 100%; }
+.creator-head { text-align: center; }
+.creator-bar { display: grid; gap: 10px; padding: 14px 16px; border-color: var(--line); }
+.creator-bar textarea { min-height: 56px; resize: vertical; border: 0; background: transparent; padding: 4px 2px; font-size: 16px; }
+.creator-bar textarea:focus { outline: none; }
+.creator-bar:focus-within { border-color: var(--violet); }
+.creator-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.creator-actions .btn { min-width: 120px; display: inline-flex; gap: 6px; align-items: center; justify-content: center; }
+.creator-options { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: center; }
+.creator-options .muted { width: 100%; text-align: center; }
+.creator-prompt { color: var(--muted); font-style: italic; margin-bottom: 10px; overflow-wrap: anywhere; }
+.creator-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.creator-grid.a16x9 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.creator-grid.single { grid-template-columns: minmax(0, 520px); justify-content: center; }
+.creator-tile { padding: 0; border: 1px solid var(--line-soft); border-radius: 14px; overflow: hidden; background: var(--panel-2); aspect-ratio: 1; cursor: zoom-in; }
+.a9x16 .creator-tile { aspect-ratio: 9 / 16; }
+.a16x9 .creator-tile { aspect-ratio: 16 / 9; }
+.creator-tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
+.creator-tile:hover img { transform: scale(1.03); }
+.creator-tile.loading { cursor: default; background: linear-gradient(110deg, var(--panel-2) 30%, #2a2f57 50%, var(--panel-2) 70%); background-size: 200% 100%; animation: shimmer 1.4s infinite linear; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.checker { background-color: #e9e9f2; background-image: conic-gradient(#c9c9d6 25%, transparent 0 50%, #c9c9d6 0 75%, transparent 0); background-size: 20px 20px; }
+.checker img { object-fit: contain; }
+.creator-empty { display: grid; place-items: center; gap: 10px; text-align: center; color: var(--muted); padding: 48px 20px; }
+.creator-empty svg { color: var(--violet); }
+.creator-history { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.creator-hist { position: relative; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; aspect-ratio: 1; background: var(--panel-2); }
+.creator-hist img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.badge-n { position: absolute; right: 6px; bottom: 6px; background: rgba(10, 11, 25, .75); border-radius: 6px; padding: 0 6px; font-size: 12px; font-weight: 700; }
+.lightbox { position: fixed; inset: 0; z-index: 60; background: rgba(6, 7, 18, .86); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; }
+.lightbox-card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) auto; gap: 14px; width: min(1180px, 100%); max-height: calc(100dvh - 40px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-panel); padding: 16px; }
+.lightbox-close { position: absolute; top: 10px; right: 10px; z-index: 2; background: rgba(10, 11, 25, .6); border-radius: 99px; width: 36px; height: 36px; display: grid; place-items: center; }
+.lightbox-img { grid-row: 1; grid-column: 1; display: grid; place-items: center; min-height: 0; border-radius: 12px; overflow: hidden; background: #000; }
+.lightbox-img.checker { background-color: #e9e9f2; }
+.lightbox-img img { max-width: 100%; max-height: calc(100dvh - 170px); object-fit: contain; display: block; }
+.lightbox-thumbs { grid-row: 2; grid-column: 1; display: flex; gap: 8px; justify-content: center; }
+.lightbox-thumbs button { padding: 0; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: none; opacity: .6; }
+.lightbox-thumbs button.on { border-color: var(--violet); opacity: 1; }
+.lightbox-thumbs img { width: 100%; height: 100%; object-fit: cover; }
+.lightbox-side { grid-row: 1 / span 2; grid-column: 2; display: grid; gap: 14px; align-content: start; overflow-y: auto; padding-top: 34px; }
+.lightbox-actions { display: grid; gap: 8px; }
+.lightbox-actions .btn, .lightbox-actions .btn-quiet { display: inline-flex; gap: 8px; align-items: center; justify-content: center; min-height: 42px; border-radius: var(--r-ctrl); }
+.lightbox-edit { display: grid; gap: 8px; border-top: 1px solid var(--line-soft); padding-top: 14px; }
+.lightbox-edit label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; font-weight: 600; }
+.lightbox-edit .row { display: flex; gap: 8px; }
+.lightbox-edit input { flex: 1; min-width: 0; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-ctrl); padding: 10px 12px; }
+.lightbox-edit input:focus { border-color: var(--violet); outline: none; }
+
 @media (max-width: 1180px) {
   .tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tool-card:nth-child(3) { border-right: 0; }
@@ -435,6 +485,15 @@ img.preview { object-fit: contain; max-height: 520px; }
   .stories-pick select { flex: 1; max-width: none; }
   .stories-bar .btn { width: 100%; }
   .top-right .lang-select { max-width: 104px; }
+  .lightbox { padding: 0; place-items: stretch; }
+  .lightbox-card { grid-template-columns: 1fr; grid-template-rows: auto; max-height: 100dvh; height: 100dvh; border-radius: 0; overflow-y: auto; padding: 12px 12px 24px; }
+  .lightbox-img, .lightbox-thumbs, .lightbox-side { grid-column: 1; grid-row: auto; }
+  .lightbox-img img { max-height: 58dvh; }
+  .lightbox-side { padding-top: 0; overflow: visible; }
+  .creator-grid { gap: 6px; }
+  .creator-head { text-align: left; }
+  .creator-options { justify-content: flex-start; }
+  .creator-options .muted { text-align: left; }
   .settings-row { flex-direction: column; align-items: stretch; }
 
   .mobile {
