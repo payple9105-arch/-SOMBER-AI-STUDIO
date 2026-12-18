@@ -6,8 +6,8 @@ import { addTask, getTasks, patchTask } from "./queue";
 
 export const API_URL = "https://somber-ai-studio-api.onrender.com";
 
-export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg" | "captions" | "music" | "upscale" | "avatar" | "dub";
-type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg" | "stt" | "music" | "upscale" | "avatar" | "dub";
+export type PaidKind = "video" | "image" | "voice" | "i2v" | "edit" | "bg" | "captions" | "music" | "upscale" | "avatar" | "dub";
+type FalKind = "video" | "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg" | "stt" | "music" | "upscale" | "avatar" | "dub";
 export type Caption = { start: number; end: number; text: string };
 
 export type PaidResult = { url: string; urls: string[]; profile?: Profile; captions?: Caption[]; text?: string };
@@ -18,15 +18,15 @@ export class ApiError extends Error {
 }
 
 const ENDPOINT: Record<PaidKind, string> = {
-  image: "/image", voice: "/voice", i2v: "/image-to-video", edit: "/image/edit", bg: "/image/remove-background",
+  video: "/generate", image: "/image", voice: "/voice", i2v: "/image-to-video", edit: "/image/edit", bg: "/image/remove-background",
   captions: "/captions", music: "/music", upscale: "/image/upscale", avatar: "/avatar", dub: "/dub",
 };
 const REASON: Record<PaidKind, string> = {
-  image: "image", voice: "voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
+  video: "generate_video", image: "image", voice: "voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
   captions: "captions", music: "music", upscale: "upscale", avatar: "avatar", dub: "dub",
 };
 const DEFAULT_FAL: Record<PaidKind, FalKind> = {
-  image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg", captions: "stt", music: "music", upscale: "upscale", avatar: "avatar", dub: "dub",
+  video: "video", image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg", captions: "stt", music: "music", upscale: "upscale", avatar: "avatar", dub: "dub",
 };
 
 async function authHeaders(): Promise<Record<string, string>> {

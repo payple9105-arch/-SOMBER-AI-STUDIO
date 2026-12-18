@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { listTemplates, type Template } from "../lib/community";
+import { CAPTION, listShowcase, type ShowcaseItem } from "../lib/showcase";
 import { useI18n } from "../i18n";
 import type { Key } from "../i18n/es";
 
@@ -14,7 +15,7 @@ const still = (f: string) => `${base}gallery/styles/${f}.jpg`;
 const VIDEO_RE = /\.(mp4|webm|mov|m4v)(\?|#|$)/i;
 
 export type ShowMode = "video" | "image" | "story";
-export type ShowItem = { id: string; video?: string; poster: string; text: string; mode: ShowMode; author?: string };
+export type ShowItem = { id: string; video?: string; poster: string; text: string; mode: ShowMode; author?: string; real?: boolean };
 
 const BUILT_IN: readonly { file: string; mode: ShowMode; key: Key }[] = [
   { file: "cyberpunk", mode: "video", key: "ex.1" },
@@ -32,7 +33,9 @@ const BUILT_IN: readonly { file: string; mode: ShowMode; key: Key }[] = [
 const reduceMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 /** Vídeo mudo en bucle que solo se reproduce cuando se ve en pantalla. */
-export function LoopVideo({ src, poster, className, eager }: { src: string; poster: string; className?: string; eager?: boolean }) {
+export function LoopVideo({ src, poster, className, eager, loop = true, onEnded }: {
+  src: string; poster: string; className?: string; eager?: boolean; loop?: boolean; onEnded?: () => void;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     const v = ref.current;
@@ -46,7 +49,27 @@ export function LoopVideo({ src, poster, className, eager }: { src: string; post
     io.observe(v);
     return () => io.disconnect();
   }, [src]);
-  return <video ref={ref} className={className} src={src} poster={poster} muted loop playsInline preload={eager ? "auto" : "none"} aria-hidden tabIndex={-1} />;
+  return <video ref={ref} className={className} src={src} poster={poster || undefined} muted loop={loop} onEnded={onEnded}
+    playsInline preload={eager ? "auto" : "none"} aria-hidden tabIndex={-1} />;
+}
+
+const realText = (x: ShowcaseItem, t: (k: Key) => string) => (x.slot && CAPTION[x.slot] ? t(CAPTION[x.slot]) : x.prompt);
+
+/** Vídeos reales publicados en el escaparate (vacío si aún no hay). */
+function useShowcase() {
+  const [items, setItems] = useState<ShowcaseItem[]>([]);
+  useEffect(() => { let alive = true; void listShowcase().then((x) => { if (alive) setItems(x.filter((i) => i.published)); }); return () => { alive = false; }; }, []);
+  return items;
+}
+
+/** Portada: si hay al menos 3 vídeos reales, se van encadenando; si no, el vídeo de muestra. */
+export function HeroReel() {
+  const real = useShowcase();
+  const [i, setI] = useState(0);
+  if (real.length < 3) return <LoopVideo src={SHOW_REEL.src} poster={SHOW_REEL.poster} className="launch-reel" eager />;
+  const cur = real[i % real.length];
+  return <LoopVideo key={cur.id} src={cur.video_url} poster={cur.poster_url || SHOW_REEL.poster} className="launch-reel fade-in" eager loop={false}
+    onEnded={() => setI((n) => n + 1)} />;
 }
 
 function fromTemplate(tp: Template): ShowItem | null {
@@ -80,8 +103,9 @@ export function ShowcaseGallery({ onUse, max = 10 }: { onUse: (text: string, mod
       .catch(() => {});
     return () => { alive = false; };
   }, []);
+  const real: ShowItem[] = useShowcase().map((x) => ({ id: x.id, video: x.video_url, poster: x.poster_url || "", text: realText(x, t), mode: x.mode, real: true }));
   const house: ShowItem[] = BUILT_IN.map((b) => ({ id: b.file, video: clip(b.file), poster: still(b.file), text: t(b.key), mode: b.mode }));
-  const items = [...community, ...house].slice(0, max);
+  const items = [...real, ...community, ...house].slice(0, max);
   return (
     <div className="show-grid">
       {items.map((it, i) => (
@@ -90,6 +114,7 @@ export function ShowcaseGallery({ onUse, max = 10 }: { onUse: (text: string, mod
           {it.video ? <LoopVideo src={it.video} poster={it.poster} /> : <img src={it.poster} alt="" loading="lazy" />}
           <span className="show-mode">{t(`launch.${it.mode}` as Key)}</span>
           <span className="show-text">{it.text}</span>
+          {it.real ? <span className="show-real">{t("show.realBadge")}</span> : null}
           {it.author ? <span className="show-by">{t("show.by", { name: it.author })}</span> : null}
           <span className="show-use">{t("launch.use")}</span>
         </button>
