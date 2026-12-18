@@ -38,6 +38,7 @@ export async function uploadLocalMedia(p: Project, onProgress?: (done: number, t
   const names = new Map<string, string>();
   for (const c of p.clips) names.set(c.src, c.name);
   for (const a of p.audios) names.set(a.src, a.name);
+  for (const o of p.overlays || []) if (o.kind === "video" || o.kind === "image") names.set(o.content, o.name);
   const local = [...names.keys()].filter((s) => s.startsWith("blob:"));
   const done = new Map<string, string>();
   let n = 0;
@@ -51,7 +52,10 @@ export async function uploadLocalMedia(p: Project, onProgress?: (done: number, t
     onProgress?.(++n, local.length);
   }
   const swap = (s: string) => done.get(s) ?? s;
-  return { ...p, clips: p.clips.map((c) => ({ ...c, src: swap(c.src) })), audios: p.audios.map((a) => ({ ...a, src: swap(a.src) })) };
+  return {
+    ...p, clips: p.clips.map((c) => ({ ...c, src: swap(c.src) })), audios: p.audios.map((a) => ({ ...a, src: swap(a.src) })),
+    overlays: (p.overlays || []).map((o) => (o.kind === "video" || o.kind === "image" ? { ...o, content: swap(o.content) } : o)),
+  };
 }
 
 export async function saveProject(id: string | null, name: string, p: Project): Promise<string> {

@@ -55,7 +55,65 @@ export type AudioItem = {
   fade: boolean;
 };
 
-export type Project = { aspect: Aspect; clips: Clip[]; texts: TextItem[]; audios: AudioItem[] };
+// Capas encima del vídeo: stickers (emoji o etiqueta) y vídeo/imagen pequeño (picture-in-picture).
+export const OVERLAY_ANIMS = ["none", "pop", "float", "pulse", "spin", "shake"] as const;
+export type OverlayAnim = (typeof OVERLAY_ANIMS)[number];
+export const LABELS = ["subscribe", "follow", "new", "link"] as const;
+export type LabelId = (typeof LABELS)[number];
+export const LABEL_COLORS: Record<LabelId, [string, string]> = {
+  subscribe: ["#ff2d55", "#ffffff"], follow: ["#8c7bff", "#ffffff"], new: ["#ffe14d", "#14122e"], link: ["#ffffff", "#14122e"],
+};
+export type Overlay = {
+  id: string;
+  kind: "emoji" | "label" | "video" | "image";
+  content: string; // el emoji, el texto de la etiqueta o la URL del archivo
+  name: string;
+  label?: LabelId;
+  start: number;
+  end: number;
+  x: number; // centro, 0..1 del ancho
+  y: number; // centro, 0..1 del alto
+  size: number; // ancho, fracción del lado corto del lienzo
+  rotation: number; // grados
+  anim: OverlayAnim;
+  shape?: "rect" | "round" | "circle"; // solo vídeo/imagen
+  in?: number; // vídeo: desde qué segundo del archivo
+  srcDuration?: number;
+  volume?: number;
+};
+
+// Efectos de sonido: se sintetizan en el navegador, no hay archivos que descargar.
+export const SFX = ["whoosh", "pop", "ding", "coin", "boom", "riser", "applause", "click"] as const;
+export type SfxId = (typeof SFX)[number];
+export const SFX_LEN: Record<SfxId, number> = { whoosh: 0.7, pop: 0.25, ding: 1.4, coin: 0.5, boom: 1.6, riser: 1.8, applause: 2.6, click: 0.08 };
+export type SfxItem = { id: string; sfx: SfxId; start: number; volume: number };
+
+export type Project = { aspect: Aspect; clips: Clip[]; texts: TextItem[]; audios: AudioItem[]; overlays?: Overlay[]; sfx?: SfxItem[] };
+
+export const EMOJIS = ["🔥", "😂", "😍", "🤯", "👏", "💯", "✨", "❤️", "👀", "🎉", "👉", "⭐", "😱", "🙌", "💥", "✅"];
+
+export function newOverlay(kind: Overlay["kind"], content: string, name: string, start: number, extra: Partial<Overlay> = {}): Overlay {
+  const media = kind === "video" || kind === "image";
+  return {
+    id: uid(), kind, content, name, start, end: start + (media ? 4 : 3),
+    x: media ? 0.72 : 0.5, y: media ? 0.25 : 0.4, size: media ? 0.4 : kind === "label" ? 0.5 : 0.22, rotation: 0,
+    anim: media ? "none" : "pop", ...(media ? { shape: "round" as const, in: 0, volume: 0 } : {}), ...extra,
+  };
+}
+
+/** Escala, giro extra y desplazamiento de una capa en el instante t (animación). */
+export function overlayMotion(o: Overlay, t: number): { scale: number; rot: number; dy: number; alpha: number } {
+  const local = t - o.start;
+  const fadeOut = Math.min(1, (o.end - t) / 0.15);
+  switch (o.anim) {
+    case "pop": { const q = Math.min(1, local / 0.25); return { scale: 0.3 + 0.7 * easeOut(q) + Math.sin(q * Math.PI) * 0.15, rot: 0, dy: 0, alpha: Math.min(1, local / 0.1) * fadeOut }; }
+    case "float": return { scale: 1, rot: Math.sin(local * 2) * 4, dy: Math.sin(local * 2.6) * 0.012, alpha: Math.min(1, local / 0.3) * fadeOut };
+    case "pulse": return { scale: 1 + Math.sin(local * 7) * 0.08, rot: 0, dy: 0, alpha: fadeOut };
+    case "spin": return { scale: 1, rot: (local * 180) % 360, dy: 0, alpha: fadeOut };
+    case "shake": return { scale: 1, rot: Math.sin(local * 40) * 6 * Math.exp(-((local % 1.2) * 3)), dy: 0, alpha: fadeOut };
+    default: return { scale: 1, rot: 0, dy: 0, alpha: 1 };
+  }
+}
 
 export const FILTER_PRESETS: Record<string, string> = {
   "": "",
@@ -81,7 +139,9 @@ export function totalLength(p: Project): number {
   const clips = p.clips.reduce((t, c) => t + clipLength(c), 0);
   const audio = p.audios.reduce((m, a) => Math.max(m, a.start + a.length), 0);
   const texts = p.texts.reduce((m, x) => Math.max(m, x.end), 0);
-  return Math.max(clips, audio, texts, 0);
+  const layers = (p.overlays || []).reduce((m, o) => Math.max(m, o.end), 0);
+  const sfx = (p.sfx || []).reduce((m, x) => Math.max(m, x.start + SFX_LEN[x.sfx]), 0);
+  return Math.max(clips, audio, texts, layers, sfx, 0);
 }
 
 /** Clip que suena en el instante t, con su inicio en la línea de tiempo. */
