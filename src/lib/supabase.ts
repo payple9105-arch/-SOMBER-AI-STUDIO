@@ -28,6 +28,8 @@ export type Profile = {
   plan: string;
   credits: number;
   is_creator: boolean;
+  stripe_customer_id?: string | null;
+  plan_renews_at?: string | null;
 };
 
 export type JobRow = {
