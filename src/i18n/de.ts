@@ -847,6 +847,17 @@ const de: Dict = {
   "show.ex9": "Weißes Dorf am Meer bei Sonnenuntergang, in Aquarell gemalt",
   "show.ex10": "Anime-Held mit rotem Schal auf einem Dach, blickt bei Sonnenuntergang auf die Stadt",
   "show.haveAccount": "Schon ein Konto? Anmelden",
+  "pwa.title": "Installiere Somber auf deinem Handy",
+  "pwa.ios1": "Tippe in Safari auf Teilen",
+  "pwa.ios2": "Wähle „Zum Home-Bildschirm“",
+  "pwa.share": "Teilen",
+  "pwa.text": "Öffne sie wie eine App, im Vollbild und ohne Browserleiste.",
+  "pwa.install": "Installieren",
+  "pwa.later": "Später",
+  "pwa.notifyMe": "Benachrichtigen, wenn fertig",
+  "pwa.notifyIos": "Für Benachrichtigungen auf dem iPhone füge die App zum Home-Bildschirm hinzu.",
+  "seo.title": "Somber AI Studio — KI-Videos, Anime und Bilder",
+  "seo.desc": "Erstelle Videos, Anime und Bilder mit KI aus einem einzigen Satz. Editor, Stimmen, Geschichten und Community. Starte kostenlos mit 20 Credits.",
 };
 
 export default de;

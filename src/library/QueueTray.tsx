@@ -1,10 +1,11 @@
 // Bandeja flotante con lo que se está creando: se ve desde cualquier pantalla
 // y avisa cuando algo termina.
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, Check, ChevronDown, Film, Image as ImageIcon, Layers, TriangleAlert, X } from "lucide-react";
+import { AudioLines, Bell, Check, ChevronDown, Film, Image as ImageIcon, Layers, TriangleAlert, X } from "lucide-react";
 import { clearFinished, removeTask, useQueue, type QTask } from "../lib/queue";
 import { useI18n } from "../i18n";
 import type { Key } from "../i18n/es";
+import { askNotify, isIOS, isStandalone, notifyDone, notifyPermission } from "../pwa/device";
 
 const isImg = (u: string) => /\.(png|jpe?g|webp|gif)(\?|$)/i.test(u);
 const AUDIO = ["voice", "music"];
@@ -22,6 +23,7 @@ export default function QueueTray({ onOpenLibrary }: { onOpenLibrary: () => void
   const [open, setOpen] = useState(false);
   const [toast, setToast] = useState<QTask | null>(null);
   const seen = useRef(new Map(tasks.map((x) => [x.id, x.status])));
+  const [perm, setPerm] = useState(notifyPermission);
 
   // Aviso cuando algo pasa de «creando» a «listo».
   useEffect(() => {
@@ -29,6 +31,7 @@ export default function QueueTray({ onOpenLibrary }: { onOpenLibrary: () => void
       const before = seen.current.get(x.id);
       if (before === "running" && x.status === "done") {
         setToast(x);
+        if (document.hidden) void notifyDone(t("lib.ready", { what: t(`lib.k.${x.kind}` as Key) }), x.label);
         window.setTimeout(() => setToast((c) => (c?.id === x.id ? null : c)), 5000);
       }
       seen.current.set(x.id, x.status);
@@ -74,6 +77,11 @@ export default function QueueTray({ onOpenLibrary }: { onOpenLibrary: () => void
             })}
           </ul>
           <p className="muted small">{t("lib.queueHelp")}</p>
+          {running && perm === "default" ? (
+            <button className="ghost sm q-bell" onClick={() => void askNotify().then(() => setPerm(notifyPermission()))}>
+              <Bell size={14} aria-hidden /> {t("pwa.notifyMe")}
+            </button>
+          ) : running && perm === "unsupported" && isIOS() && !isStandalone() ? <p className="muted small">{t("pwa.notifyIos")}</p> : null}
           {tasks.some((x) => x.status !== "running") ? <button className="ghost sm" onClick={clearFinished}>{t("lib.clearDone")}</button> : null}
         </div>
       ) : tasks.length ? (
