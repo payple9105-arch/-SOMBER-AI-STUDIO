@@ -1157,3 +1157,21 @@ button.land-plan:hover { border-color: var(--violet); }
 }
 .launch-join .link { font-size: 14px; color: #c9c9e4; }
 @media (max-width: 480px) { .launch-join .link { width: 100%; text-align: center; } }
+
+/* ---------- App instalable ---------- */
+.install {
+  position: relative; display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 14px 44px 14px 14px;
+  border-color: rgba(140, 123, 255, .45);
+}
+.install .logo-mark { flex: none; }
+.install-copy { flex: 1; display: grid; gap: 4px; min-width: 0; }
+.install-copy small { color: var(--muted); }
+.install-steps { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; display: grid; gap: 2px; }
+.install-steps svg { vertical-align: -2px; color: var(--cyan); }
+.install-x { position: absolute; top: 8px; right: 8px; padding: 6px; min-height: 0; }
+.q-bell { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+/* App instalada en iPhone: la barra de estado se superpone; dejamos hueco para el notch */
+@media (display-mode: standalone) {
+  .top { padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  .side { padding-top: calc(20px + env(safe-area-inset-top, 0px)); }
+}

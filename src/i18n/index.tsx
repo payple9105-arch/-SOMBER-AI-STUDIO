@@ -51,7 +51,11 @@ const I18n = createContext<Ctx>({ lang: "es", setLang: () => {}, t: (k, v) => tr
 
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(detectLang);
-  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.title = translate(lang, "seo.title");
+    document.querySelector('meta[name="description"]')?.setAttribute("content", translate(lang, "seo.desc"));
+  }, [lang]);
   const value = useMemo<Ctx>(() => ({
     lang,
     setLang: (l) => {

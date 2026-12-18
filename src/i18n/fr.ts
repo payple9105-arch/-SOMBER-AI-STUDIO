@@ -847,6 +847,17 @@ const fr: Dict = {
   "show.ex9": "Village blanc au bord de la mer au coucher du soleil, peint à l'aquarelle",
   "show.ex10": "Héros anime à l'écharpe rouge sur un toit, face à la ville au coucher du soleil",
   "show.haveAccount": "Déjà un compte ? Se connecter",
+  "pwa.title": "Installe Somber sur ton téléphone",
+  "pwa.ios1": "Touche Partager dans Safari",
+  "pwa.ios2": "Choisis « Sur l'écran d'accueil »",
+  "pwa.share": "Partager",
+  "pwa.text": "Ouvre-la comme une app, en plein écran, sans la barre du navigateur.",
+  "pwa.install": "Installer",
+  "pwa.later": "Plus tard",
+  "pwa.notifyMe": "Me prévenir quand c'est prêt",
+  "pwa.notifyIos": "Pour recevoir des notifications sur iPhone, ajoute l'app à l'écran d'accueil.",
+  "seo.title": "Somber AI Studio — Vidéos, anime et images par IA",
+  "seo.desc": "Crée des vidéos, de l'anime et des images avec l'IA à partir d'une phrase. Éditeur, voix, histoires et communauté. Commence gratuitement avec 20 crédits.",
 };
 
 export default fr;

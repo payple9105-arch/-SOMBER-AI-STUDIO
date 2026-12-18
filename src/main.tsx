@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { I18nProvider } from "./i18n";
 import "./styles.css";
+import { registerServiceWorker } from "./pwa/device";
 
 const rootElement = document.getElementById("root");
 
@@ -17,3 +18,5 @@ createRoot(rootElement).render(
     </I18nProvider>
   </React.StrictMode>
 );
+
+registerServiceWorker();

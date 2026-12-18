@@ -22,6 +22,7 @@ import { apiPost, ApiError, finishJob, pollFal, resumeQueue } from "./lib/genera
 import { addTask, MAX_RUNNING, patchTask, runningCount } from "./lib/queue";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
+import InstallCard from "./pwa/InstallCard";
 import { LandingSections, LoopVideo, SHOW_REEL, ShowcaseGallery, type ShowMode } from "./showcase/Showcase";
 import type { Key } from "./i18n/es";
 
@@ -699,6 +700,7 @@ export default function App() {
                 <p className="muted">{t("home.exploreSub")}</p>
               </div>
               <ShowcaseGallery onUse={pickIdea} />
+              <InstallCard />
               <button className="earn-banner card" onClick={() => go("Actividades")}>
                 <Gift size={22} aria-hidden />
                 <span><strong>{t("home.earnTitle")}</strong><small>{t("home.earnText")}</small></span>
