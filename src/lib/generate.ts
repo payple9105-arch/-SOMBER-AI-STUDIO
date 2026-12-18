@@ -5,8 +5,8 @@ import { chargeJob, getAccessToken, insertJob, refundJob, type Profile } from ".
 
 export const API_URL = "https://somber-ai-studio-api.onrender.com";
 
-export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg" | "captions" | "music" | "upscale";
-type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg" | "stt" | "music" | "upscale";
+export type PaidKind = "image" | "voice" | "i2v" | "edit" | "bg" | "captions" | "music" | "upscale" | "avatar" | "dub";
+type FalKind = "image" | "image_ref" | "tts" | "tts_el" | "i2v" | "image_edit" | "bg" | "stt" | "music" | "upscale" | "avatar" | "dub";
 export type Caption = { start: number; end: number; text: string };
 
 export type PaidResult = { url: string; urls: string[]; profile?: Profile; captions?: Caption[]; text?: string };
@@ -18,14 +18,14 @@ export class ApiError extends Error {
 
 const ENDPOINT: Record<PaidKind, string> = {
   image: "/image", voice: "/voice", i2v: "/image-to-video", edit: "/image/edit", bg: "/image/remove-background",
-  captions: "/captions", music: "/music", upscale: "/image/upscale",
+  captions: "/captions", music: "/music", upscale: "/image/upscale", avatar: "/avatar", dub: "/dub",
 };
 const REASON: Record<PaidKind, string> = {
   image: "image", voice: "voice", i2v: "image_to_video", edit: "image_edit", bg: "remove_background",
-  captions: "captions", music: "music", upscale: "upscale",
+  captions: "captions", music: "music", upscale: "upscale", avatar: "avatar", dub: "dub",
 };
 const DEFAULT_FAL: Record<PaidKind, FalKind> = {
-  image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg", captions: "stt", music: "music", upscale: "upscale",
+  image: "image", voice: "tts", i2v: "i2v", edit: "image_edit", bg: "bg", captions: "stt", music: "music", upscale: "upscale", avatar: "avatar", dub: "dub",
 };
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -61,7 +61,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
   });
 
 /**
- * Genera una pieza pagando 1 crédito. `body` es el cuerpo del endpoint sin job_id.
+ * Genera una pieza pagando `amount` créditos (1 por defecto; el servidor comprueba el precio de lo caro). `body` es el cuerpo del endpoint sin job_id.
  * Devuelve la URL del resultado (imagen, audio o vídeo).
  */
 export async function paidGenerate(
@@ -69,11 +69,12 @@ export async function paidGenerate(
   body: Record<string, unknown>,
   label: string,
   signal?: AbortSignal,
+  amount = 1,
 ): Promise<PaidResult> {
   const job = await insertJob({ prompt: label.slice(0, 500) || kind, status: "queued", duration_sec: 0 });
   let profile: Profile | undefined;
   try {
-    profile = await chargeJob(job.id, 1, REASON[kind]);
+    profile = await chargeJob(job.id, Math.max(1, Math.round(amount)), REASON[kind]);
   } catch (e) {
     try { await refundJob(job.id, e instanceof Error ? e.message : "error"); } catch { /* nada que devolver */ }
     const msg = e instanceof Error ? e.message : String(e);
@@ -83,7 +84,9 @@ export async function paidGenerate(
     const start = await apiPost<{ request_id?: string; tipo?: FalKind }>(ENDPOINT[kind], { ...body, job_id: job.id }, signal);
     if (!start.request_id) throw new ApiError("err.failed");
     const falKind: FalKind = start.tipo || DEFAULT_FAL[kind];
-    for (let i = 0; i < 180; i++) {
+    // El avatar y el doblaje pueden tardar varios minutos.
+    const rounds = kind === "avatar" || kind === "dub" ? 450 : 180;
+    for (let i = 0; i < rounds; i++) {
       await sleep(i < 3 ? 2000 : 4000, signal);
       const r = await fetch(
         `${API_URL}/jobs/${falKind}/${encodeURIComponent(start.request_id)}?job_id=${encodeURIComponent(job.id)}`,

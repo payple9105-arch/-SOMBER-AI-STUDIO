@@ -17,7 +17,11 @@ import { communityError } from "../community/errors";
 import { formatTime } from "../stories/player";
 import { myRecentImages } from "../lib/community";
 
-export type InboxItem = { kind: "video" | "image" | "music" | "voice"; src: string; name: string };
+export type InboxItem = {
+  kind: "video" | "image" | "music" | "voice"; src: string; name: string;
+  trim?: [number, number]; // solo un tramo del vídeo (clips automáticos)
+  captions?: { start: number; end: number; text: string }[]; // relativos al inicio del tramo
+};
 type Props = {
   loggedIn: boolean;
   onLogin: () => void;
@@ -118,16 +122,25 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   // Lo que llega desde otras pantallas (música, voces, vídeos generados…)
   useEffect(() => {
     if (!inbox.length) return;
-    void (async () => { for (const it of inbox) await addMedia(it.kind, it.src, it.name); onInboxDone(); })();
+    void (async () => { for (const it of inbox) await addMedia(it.kind, it.src, it.name, it); onInboxDone(); })();
   }, [inbox]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const update = (fn: (p: Project) => Project) => setProject((p) => fn(p));
 
-  async function addMedia(kind: InboxItem["kind"] | "file", src: string, name: string) {
+  async function addMedia(kind: InboxItem["kind"] | "file", src: string, name: string, extra?: Pick<InboxItem, "trim" | "captions">) {
     if (kind === "video" || kind === "image") {
       const dur = kind === "video" ? await mediaDuration(src, "video") : 0;
       const c = newClip(kind, src, name, dur);
-      update((p) => ({ ...p, clips: [...p.clips, c] }));
+      if (kind === "video" && extra?.trim) {
+        c.in = Math.max(0, Math.min(extra.trim[0], dur - 0.3));
+        c.out = Math.max(c.in + 0.3, Math.min(extra.trim[1], dur));
+      }
+      update((p) => {
+        const at = p.clips.reduce((n, x) => n + clipLength(x), 0);
+        const caps: TextItem[] = (extra?.captions || []).flatMap((cap) =>
+          chunkCaption({ id: uid(), text: cap.text, start: at + cap.start, end: at + cap.end, pos: "center", size: "m", style: "tiktok", color: "#ffffff", caption: true, anim: "pop" }));
+        return { ...p, clips: [...p.clips, c], texts: [...p.texts, ...caps] };
+      });
       setSel({ type: "clip", id: c.id });
     } else {
       const dur = await mediaDuration(src, "audio");
