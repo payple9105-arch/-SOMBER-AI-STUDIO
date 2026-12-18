@@ -14,6 +14,8 @@ import Community from "./community/Community";
 import Activities from "./community/Activities";
 import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
 import VoiceMusic from "./editor/VoiceMusic";
+import { apiPost, ApiError } from "./lib/generate";
+import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
 
@@ -52,7 +54,7 @@ const ICONS: Record<string, LucideIcon> = {
   Planes: CreditCard, Cuenta: User,
 };
 
-type Screen = (typeof NAV)[number][0] | "Entrar" | "Soporte" | "Términos" | "Privacidad" | "Pago";
+type Screen = (typeof NAV)[number][0] | "Entrar" | "Soporte" | "Términos" | "Privacidad" | "Cookies" | "Pago";
 
 const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
@@ -127,8 +129,11 @@ export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [sessionEmail, setSessionEmail] = useState("");
   const [files, setFiles] = useState<{ id: string; name: string; type: string; url: string }[]>([]);
-  const [planActivo, setPlanActivo] = useState("Basico");
-  const [planElegido, setPlanElegido] = useState("Pro");
+  const [planActivo, setPlanActivo] = useState("Gratis");
+  const [acceptTerms, setAcceptTerms] = useState(false);
+  const [billingBusy, setBillingBusy] = useState("");
+  const [legalBack, setLegalBack] = useState<Screen>("Inicio");
+  const [cookieOk, setCookieOk] = useState(() => { try { return localStorage.getItem("somber-cookies-ok") === "1"; } catch { return true; } });
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [apiOk, setApiOk] = useState<boolean | null>(null);
   const pollRef = useRef<number | null>(null);
@@ -156,7 +161,14 @@ export default function App() {
   }, [screen]);
 
   useEffect(() => {
-    setPlanActivo(localStorage.getItem("somber-plan-activa") || "Basico");
+    // Vuelta desde la página de pago de Stripe.
+    const pago = new URLSearchParams(window.location.search).get("pago");
+    if (pago) {
+      setScreen("Planes");
+      setNotice(t(pago === "ok" ? "plans.paidOk" : "plans.paidCancel"));
+      window.history.replaceState(null, "", window.location.pathname);
+      if (pago === "ok") [4000, 10000, 20000].forEach((ms) => window.setTimeout(() => { void refreshProfile(); }, ms));
+    }
     const request = indexedDB.open("somber-studio", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("files", { keyPath: "id" });
     request.onsuccess = () => {
@@ -363,6 +375,7 @@ export default function App() {
   async function handleAuth(event: React.FormEvent) {
     event.preventDefault();
     if (!email.includes("@") || password.length < 8) { setNotice(t("auth.invalidForm")); return; }
+    if (modeAuth === "register" && !acceptTerms) { setNotice(t("auth.needAccept")); return; }
     if (!supabase) { setSessionEmail(email); setNotice(t("auth.local")); setScreen("Inicio"); return; }
     setBusy(true); setNotice("");
     // Si Supabase no responde, avisamos en vez de dejar el botón colgado.
@@ -409,6 +422,55 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function refreshProfile() {
+    if (!supabase) return;
+    const { data } = await supabase.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return;
+    try { const p = await fetchProfile(user.id); setProfile(p); if (p?.plan) setPlanActivo(p.plan); } catch { /* ignorar */ }
+  }
+
+  function openLegal(target: "Términos" | "Privacidad" | "Cookies") { setLegalBack(screen); setScreen(target); }
+
+  async function startCheckout(plan: string) {
+    if (!sessionEmail) { setNotice(t("plans.loginFirst")); setModeAuth("register"); setScreen("Entrar"); return; }
+    setBillingBusy(plan); setNotice(t("plans.paying"));
+    try {
+      const r = await apiPost<{ url: string }>("/billing/checkout", { plan, lang });
+      window.location.href = r.url;
+    } catch (e) {
+      setBillingBusy("");
+      setNotice(e instanceof ApiError && e.status === 503 ? t("plans.notReady") : friendlyError(t, e instanceof ApiError ? e.status : null, e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  async function openPortal() {
+    setBillingBusy("portal");
+    try {
+      const r = await apiPost<{ url: string }>("/billing/portal", {});
+      window.location.href = r.url;
+    } catch (e) {
+      setBillingBusy("");
+      setNotice(friendlyError(t, e instanceof ApiError ? e.status : null, e instanceof Error ? e.message : String(e)));
+    }
+  }
+
+  async function deleteAccount() {
+    if (!window.confirm(t("account.deleteConfirm"))) return;
+    setBillingBusy("delete"); setNotice(t("account.deleting"));
+    try {
+      const token = await getAccessToken();
+      const r = await fetch(`${API_URL}/account`, { method: "DELETE", headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!r.ok) throw new ApiError((await r.json().catch(() => ({})))?.detail || "err.server", r.status);
+      if (supabase) await supabase.auth.signOut().catch(() => undefined);
+      try { localStorage.removeItem("somber-editor-project"); } catch { /* ignorar */ }
+      setSessionEmail(""); setProfile(null); setJobs([]); setScreen("Cuenta");
+      setNotice(t("account.deleted"));
+    } catch (e) {
+      setNotice(friendlyError(t, e instanceof ApiError ? e.status : null, e instanceof Error ? e.message : String(e)));
+    } finally { setBillingBusy(""); }
+  }
+
   async function handleLogout() {
     if (supabase) await supabase.auth.signOut();
     setSessionEmail(""); setProfile(null); setJobs([]); setScreen("Inicio");
@@ -424,6 +486,7 @@ export default function App() {
   }
 
 
+  const planLabel = (p: string) => (p === "Gratis" ? t("plans.free") : p);
   const creditsLabel = profile ? (profile.is_creator ? "∞" : String(profile.credits)) : sessionEmail ? "…" : "—";
   const displayName = sessionEmail ? sessionEmail.split("@")[0] : t("common.guest");
   const langPicker = (id: string) => (
@@ -441,6 +504,16 @@ export default function App() {
           <h1>{modeAuth === "login" ? t("auth.login") : t("auth.register")}</h1>
           <label>{t("auth.email")}<input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></label>
           <label>{t("auth.password")}<input value={password} onChange={(e) => setPassword(e.target.value)} type="password" minLength={8} required /></label>
+          {modeAuth === "register" ? (
+            <div className="accept">
+              <label className="check"><input type="checkbox" checked={acceptTerms} onChange={(e) => setAcceptTerms(e.target.checked)} required />
+                <span>{t("auth.accept")}</span></label>
+              <span className="accept-links">
+                <button type="button" className="link" onClick={() => openLegal("Términos")}>{t("auth.readTerms")}</button>
+                <button type="button" className="link" onClick={() => openLegal("Privacidad")}>{t("auth.readPrivacy")}</button>
+              </span>
+            </div>
+          ) : null}
           {notice ? <p className="notice">{notice}</p> : null}
           <button className="btn wide" disabled={busy}>{busy ? t("auth.wait") : modeAuth === "login" ? t("common.login") : t("auth.submitRegister")}</button>
           <button type="button" className="link" onClick={() => { setModeAuth((m) => (m === "login" ? "register" : "login")); setNotice(""); }}>
@@ -471,7 +544,7 @@ export default function App() {
           <div className="avatar">{displayName.slice(0, 1).toUpperCase()}</div>
           <div>
             <strong>{displayName}</strong>
-            <small>{t("side.plan", { plan: profile?.plan || planActivo, credits: creditsLabel })}</small>
+            <small>{t("side.plan", { plan: planLabel(profile?.plan || planActivo), credits: creditsLabel })}</small>
           </div>
         </div>
         <button className="btn side-cta" onClick={() => setScreen(sessionEmail ? "Planes" : "Entrar")}>
@@ -834,15 +907,16 @@ export default function App() {
                     <ul>
                       <li>{a}</li><li>{b}</li><li>{c}</li>
                     </ul>
-                    <button className={name === planActivo ? "btn-quiet wide" : "btn wide"} onClick={() => {
-                      setPlanElegido(name);
-                      localStorage.setItem("somber-plan-activa", name);
-                      setPlanActivo(name);
-                      setNotice(t("plans.chosen", { name }));
-                    }}>{name === planActivo ? t("plans.current") : t("plans.choose", { name })}</button>
+                    {name === planActivo && profile?.stripe_customer_id ? (
+                      <button className="btn-quiet wide" disabled={!!billingBusy} onClick={() => void openPortal()}>{t("plans.manage")}</button>
+                    ) : (
+                      <button className={name === planActivo ? "btn-quiet wide" : "btn wide"} disabled={!!billingBusy || (name === planActivo && !!profile?.is_creator)}
+                        onClick={() => void startCheckout(name)}>{billingBusy === name ? t("plans.paying") : name === planActivo ? t("plans.current") : t("plans.choose", { name })}</button>
+                    )}
                   </article>
                 ))}
               </div>
+              <p className="muted small">{t("plans.cancelAny")}</p>
               {notice ? <p className="notice">{notice}</p> : null}
             </>
           ) : null}
@@ -855,7 +929,8 @@ export default function App() {
                 <div>
                   <strong>{displayName}</strong>
                   <p className="muted">{sessionEmail || t("account.noSession")}</p>
-                  <span className="pill">{profile?.plan || planActivo}</span>
+                  <span className="pill">{planLabel(profile?.plan || planActivo)}</span>
+                  {profile?.plan_renews_at ? <p className="muted small">{t("plans.renews", { date: new Date(profile.plan_renews_at).toLocaleDateString(lang) })}</p> : null}
                 </div>
               </div>
               <div className="stats3">
@@ -870,6 +945,8 @@ export default function App() {
                   {langPicker("lang-settings")}
                 </label>
               </div>
+              {notice && screen === "Cuenta" ? <p className="notice">{notice}</p> : null}
+              {profile?.stripe_customer_id ? <button className="btn-quiet wide" disabled={!!billingBusy} onClick={() => void openPortal()}>{t("plans.manage")}</button> : null}
               {sessionEmail ? (
                 <button className="btn wide" onClick={() => void handleLogout()}>{t("account.logout")}</button>
               ) : (
@@ -877,10 +954,15 @@ export default function App() {
               )}
               <div className="links">
                 <button className="link" onClick={() => setScreen("Proyectos")}>{t("account.myProjects")}</button>
-                <button className="link" onClick={() => setScreen("Términos")}>{t("account.terms")}</button>
-                <button className="link" onClick={() => setScreen("Privacidad")}>{t("account.privacy")}</button>
+                <button className="link" onClick={() => openLegal("Términos")}>{t("account.terms")}</button>
+                <button className="link" onClick={() => openLegal("Privacidad")}>{t("account.privacy")}</button>
+                <button className="link" onClick={() => openLegal("Cookies")}>{t("account.cookies")}</button>
                 <button className="link" onClick={() => setScreen("Soporte")}>{t("account.support")}</button>
               </div>
+              {sessionEmail ? (
+                <button className="link danger-link" disabled={billingBusy === "delete"} onClick={() => void deleteAccount()}>
+                  {billingBusy === "delete" ? t("account.deleting") : t("account.delete")}</button>
+              ) : null}
             </div>
           ) : null}
 
@@ -893,17 +975,33 @@ export default function App() {
             </div>
           ) : null}
 
-          {screen === "Términos" || screen === "Privacidad" ? (
-            <div className="card narrow-card">
-              <h1>{screen === "Términos" ? t("legal.terms") : t("account.privacy")}</h1>
-              <p className="muted">{t("legal.beta")}</p>
-              <p>{screen === "Términos" ? t("legal.termsText") : t("legal.privacyText")}</p>
-              <button className="btn" onClick={() => setScreen("Inicio")}>{t("common.back")}</button>
-            </div>
-          ) : null}
+          {screen === "Términos" || screen === "Privacidad" || screen === "Cookies" ? (() => {
+            const kind: LegalKind = screen === "Términos" ? "terms" : screen === "Privacidad" ? "privacy" : "cookies";
+            const doc = legalDoc(kind, lang);
+            return (
+              <article className="card narrow-card legal">
+                <h1>{doc.title}</h1>
+                <p className="muted small">{t("legal.updated", { date: LEGAL_UPDATED })} · {t("legal.contact", { email: LEGAL_EMAIL })}</p>
+                <p>{doc.intro}</p>
+                {doc.sections.map(([h, ps]) => (
+                  <section key={h}><h2>{h}</h2>{ps.map((x, i) => <p key={i}>{x}</p>)}</section>
+                ))}
+                <button className="btn" onClick={() => setScreen(legalBack === screen ? "Inicio" : legalBack)}>{t("common.back")}</button>
+              </article>
+            );
+          })() : null}
         </section>
       </div>
 
+      {!cookieOk ? (
+        <div className="cookie-bar" role="region" aria-label={t("account.cookies")}>
+          <p>{t("cookie.text")}</p>
+          <div>
+            <button className="link" onClick={() => openLegal("Cookies")}>{t("cookie.more")}</button>
+            <button className="btn tiny" onClick={() => { setCookieOk(true); try { localStorage.setItem("somber-cookies-ok", "1"); } catch { /* ignorar */ } }}>{t("cookie.ok")}</button>
+          </div>
+        </div>
+      ) : null}
       <nav className="mobile">
         {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["Crear video","mnav.Crear video"],["Imagenes","mnav.Imagenes"],["Historias","mnav.Historias"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>(
           <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>

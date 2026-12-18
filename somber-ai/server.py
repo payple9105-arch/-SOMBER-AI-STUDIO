@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import os
 import sys
 import time
@@ -36,7 +39,7 @@ from story import (  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("somber-ai")
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 app = FastAPI(
     title="SOMBER AI API",
@@ -565,6 +568,7 @@ async def health():
         "asistente_configurado": bool(ANTHROPIC_API_KEY),
         "historias": True,
         "creditos_configurados": bool(SUPABASE_SERVICE_KEY),
+        "pagos_configurados": bool(STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVICE_KEY),
         "rate_limit_por_hora": RATE_LIMIT,
     }
 
@@ -819,3 +823,236 @@ async def enhance(request: EnhanceRequest, http_request: Request):
         except HTTPException:
             logger.warning("Fallo el mejorador con IA; se usa el local")
     return {"prompt": local_enhance(request.text, request.kind, request.style), "fuente": "local"}
+
+
+# --- Pagos con Stripe ------------------------------------------------------
+# Suscripción mensual: cada cuota pagada (también la primera) suma los créditos del plan.
+# Claves SECRETAS solo en Render: STRIPE_SECRET_KEY y STRIPE_WEBHOOK_SECRET.
+STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY")
+STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET")
+STRIPE_CURRENCY = os.getenv("STRIPE_CURRENCY", "usd").lower()
+STRIPE_API = "https://api.stripe.com/v1"
+APP_URL = os.getenv("APP_URL", "https://payple9105-arch.github.io/-SOMBER-AI-STUDIO/")
+# plan -> (precio en céntimos al mes, créditos al mes)
+PLANS: dict[str, tuple[int, int]] = {"Basico": (499, 100), "Pro": (999, 500), "Ultra": (1999, 1000)}
+PlanName = Literal["Basico", "Pro", "Ultra"]
+
+
+class CheckoutRequest(BaseModel):
+    plan: PlanName
+    lang: LangCode | None = None
+
+
+def _require_stripe() -> None:
+    if not (STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET and SUPABASE_SERVICE_KEY):
+        raise HTTPException(status_code=503, detail="Los pagos todavía no están activados.")
+
+
+async def _stripe(method: str, path: str, data: dict[str, str] | None = None) -> dict[str, Any]:
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            r = await client.request(
+                method, f"{STRIPE_API}{path}", data=data, headers={"Authorization": f"Bearer {STRIPE_SECRET_KEY}"}
+            )
+    except httpx.HTTPError:
+        logger.exception("No se pudo conectar con Stripe (%s)", path)
+        raise HTTPException(status_code=502, detail="No se pudo conectar con el sistema de pago. Inténtalo de nuevo.")
+    if r.status_code >= 400:
+        logger.error("Stripe %s respondió %s: %s", path, r.status_code, r.text[:500])
+        raise HTTPException(status_code=502, detail="El sistema de pago no respondió bien. Inténtalo de nuevo.")
+    return r.json()
+
+
+async def _profile_field(user_id: str, field: str) -> Any:
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            r = await client.get(
+                f"{SUPABASE_URL}/rest/v1/profiles",
+                params={"id": f"eq.{user_id}", "select": field},
+                headers=_service_headers(),
+            )
+        rows = r.json() if r.status_code == 200 else []
+    except (httpx.HTTPError, ValueError):
+        logger.exception("No se pudo leer el perfil")
+        rows = []
+    return rows[0].get(field) if rows else None
+
+
+def _app_return(query: str) -> str:
+    sep = "&" if "?" in APP_URL else "?"
+    return f"{APP_URL}{sep}{query}"
+
+
+@app.post("/billing/checkout")
+async def billing_checkout(request: CheckoutRequest, http_request: Request):
+    _require_stripe()
+    _check_rate_limit(_client_ip(http_request), "billing", 20)
+    user_id = await _current_user(http_request)
+    price, credits = PLANS[request.plan]
+    data = {
+        "mode": "subscription",
+        "success_url": _app_return("pago=ok"),
+        "cancel_url": _app_return("pago=cancelado"),
+        "client_reference_id": user_id,
+        "allow_promotion_codes": "true",
+        "line_items[0][quantity]": "1",
+        "line_items[0][price_data][currency]": STRIPE_CURRENCY,
+        "line_items[0][price_data][unit_amount]": str(price),
+        "line_items[0][price_data][recurring][interval]": "month",
+        "line_items[0][price_data][product_data][name]": f"SOMBER AI {request.plan} · {credits} créditos al mes",
+        "metadata[user_id]": user_id,
+        "metadata[plan]": request.plan,
+        "subscription_data[metadata][user_id]": user_id,
+        "subscription_data[metadata][plan]": request.plan,
+    }
+    if request.lang:
+        data["locale"] = request.lang
+    customer = await _profile_field(user_id, "stripe_customer_id")
+    if customer:
+        data["customer"] = customer
+    session = await _stripe("POST", "/checkout/sessions", data)
+    if not session.get("url"):
+        raise HTTPException(status_code=502, detail="El sistema de pago no respondió bien. Inténtalo de nuevo.")
+    return {"url": session["url"]}
+
+
+@app.post("/billing/portal")
+async def billing_portal(http_request: Request):
+    """Página de Stripe para cambiar la tarjeta, ver facturas o cancelar."""
+    _require_stripe()
+    _check_rate_limit(_client_ip(http_request), "billing", 20)
+    user_id = await _current_user(http_request)
+    customer = await _profile_field(user_id, "stripe_customer_id")
+    if not customer:
+        raise HTTPException(status_code=404, detail="Todavía no tienes ninguna suscripción.")
+    session = await _stripe("POST", "/billing_portal/sessions", {"customer": customer, "return_url": APP_URL})
+    return {"url": session.get("url")}
+
+
+def _verify_stripe_signature(payload: bytes, header: str, secret: str, tolerance: int = 300) -> bool:
+    parts: dict[str, list[str]] = defaultdict(list)
+    for item in header.split(","):
+        key, _, value = item.strip().partition("=")
+        parts[key].append(value)
+    try:
+        ts = int(parts["t"][0])
+    except (IndexError, ValueError):
+        return False
+    if abs(time.time() - ts) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), f"{ts}.".encode() + payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, sig) for sig in parts["v1"])
+
+
+def _invoice_metadata(invoice: dict[str, Any]) -> dict[str, Any]:
+    """Los datos de la suscripción vienen en sitios distintos según la versión de la API de Stripe."""
+    candidates = [
+        ((invoice.get("parent") or {}).get("subscription_details") or {}).get("metadata"),
+        (invoice.get("subscription_details") or {}).get("metadata"),
+    ]
+    for line in ((invoice.get("lines") or {}).get("data") or []):
+        candidates.append(line.get("metadata"))
+        candidates.append(((line.get("parent") or {}).get("subscription_item_details") or {}).get("metadata"))
+    for meta in candidates:
+        if meta and meta.get("user_id") and meta.get("plan"):
+            return meta
+    return {}
+
+
+def _period_end(invoice: dict[str, Any]) -> str | None:
+    for line in ((invoice.get("lines") or {}).get("data") or []):
+        end = (line.get("period") or {}).get("end")
+        if end:
+            return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(end)))
+    return None
+
+
+@app.post("/billing/webhook")
+async def billing_webhook(http_request: Request):
+    if not (STRIPE_WEBHOOK_SECRET and SUPABASE_SERVICE_KEY):
+        raise HTTPException(status_code=503, detail="Pagos no activados.")
+    payload = await http_request.body()
+    if not _verify_stripe_signature(payload, http_request.headers.get("stripe-signature", ""), STRIPE_WEBHOOK_SECRET):
+        raise HTTPException(status_code=400, detail="Firma no válida.")
+    try:
+        event = json.loads(payload)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Aviso no válido.")
+    kind = event.get("type")
+    obj = (event.get("data") or {}).get("object") or {}
+    event_id = str(event.get("id") or "")
+
+    if kind == "checkout.session.completed":
+        user_id = obj.get("client_reference_id") or (obj.get("metadata") or {}).get("user_id")
+        if user_id and obj.get("customer"):
+            await _rpc("server_set_stripe_customer", {"p_user_id": user_id, "p_customer": obj["customer"]})
+    elif kind in ("invoice.paid", "invoice.payment_succeeded"):
+        meta = _invoice_metadata(obj)
+        plan = meta.get("plan")
+        if plan in PLANS and (obj.get("amount_paid") or 0) > 0:
+            # Un mismo pago puede llegar como invoice.paid y como invoice.payment_succeeded:
+            # se usa el id de la factura para no sumar los créditos dos veces.
+            await _rpc(
+                "server_apply_payment",
+                {
+                    "p_user_id": meta["user_id"],
+                    "p_plan": plan,
+                    "p_credits": PLANS[plan][1],
+                    "p_event_id": f"invoice:{obj.get('id') or event_id}",
+                    "p_amount": obj.get("amount_paid"),
+                    "p_customer": obj.get("customer"),
+                    "p_period_end": _period_end(obj),
+                },
+            )
+        elif not meta:
+            logger.warning("Factura %s sin datos de usuario; se ignora", obj.get("id"))
+    elif kind == "customer.subscription.deleted":
+        user_id = (obj.get("metadata") or {}).get("user_id")
+        if user_id:
+            await _rpc("server_end_subscription", {"p_user_id": user_id, "p_event_id": event_id})
+    return {"recibido": True}
+
+
+# --- Borrar la cuenta (derecho de supresión, RGPD) ------------------------
+USER_BUCKETS = ("characters", "community", "uploads")
+
+
+async def _delete_user_files(client: httpx.AsyncClient, user_id: str) -> None:
+    for bucket in USER_BUCKETS:
+        for _ in range(20):  # de 1000 en 1000
+            r = await client.post(
+                f"{SUPABASE_URL}/storage/v1/object/list/{bucket}",
+                headers=_service_headers(),
+                json={"prefix": user_id, "limit": 1000, "offset": 0},
+            )
+            items = r.json() if r.status_code == 200 else []
+            names = [f"{user_id}/{i['name']}" for i in items if isinstance(i, dict) and i.get("name")]
+            if not names:
+                break
+            await client.request(
+                "DELETE", f"{SUPABASE_URL}/storage/v1/object/{bucket}", headers=_service_headers(), json={"prefixes": names}
+            )
+
+
+@app.delete("/account")
+async def delete_account(http_request: Request):
+    if not SUPABASE_SERVICE_KEY:
+        raise HTTPException(status_code=503, detail="No se puede borrar la cuenta ahora mismo. Escríbenos a soporte.")
+    _check_rate_limit(_client_ip(http_request), "billing", 20)
+    user_id = await _current_user(http_request)
+    customer = await _profile_field(user_id, "stripe_customer_id")
+    if customer and STRIPE_SECRET_KEY:
+        subs = await _stripe("GET", f"/subscriptions?customer={customer}&status=active&limit=10")
+        for sub in subs.get("data") or []:
+            await _stripe("DELETE", f"/subscriptions/{sub['id']}")
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            await _delete_user_files(client, user_id)
+            r = await client.delete(f"{SUPABASE_URL}/auth/v1/admin/users/{user_id}", headers=_service_headers())
+    except httpx.HTTPError:
+        logger.exception("No se pudo borrar la cuenta %s", user_id)
+        raise HTTPException(status_code=502, detail="No se pudo borrar la cuenta. Inténtalo de nuevo.")
+    if r.status_code >= 400:
+        logger.error("Supabase no borró la cuenta %s: %s %s", user_id, r.status_code, r.text[:300])
+        raise HTTPException(status_code=502, detail="No se pudo borrar la cuenta. Inténtalo de nuevo.")
+    return {"borrada": True}
