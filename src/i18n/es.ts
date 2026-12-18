@@ -704,6 +704,21 @@ const es = {
   "ai.dubTooLong": "El vídeo pasa de 2 minutos. Recórtalo antes en el editor.",
   "ai.err.price": "El precio ha cambiado. Recarga la página y vuelve a intentarlo.",
   "ai.err.voice": "No se pudo crear la voz. Prueba con otra voz o con otro texto.",
+  "brand.creating": "Creando…",
+  "brand.creatingVideo": "Creando tu vídeo",
+  "brand.creatingAnime": "Animando tu escena",
+  "brand.creatingImage": "Dibujando tu imagen",
+  "brand.creatingAvatar": "Dando voz a tu avatar",
+  "brand.creatingDub": "Doblando tu vídeo",
+  "brand.step1": "Leyendo tu idea",
+  "brand.step2": "Preparando la escena",
+  "brand.step3": "Dando vida a la luz y el movimiento",
+  "brand.step4": "Últimos retoques, ya casi está",
+  "brand.exTitle": "¿Sin ideas? Prueba esta",
+  "brand.useIdea": "Usar esta idea",
+  "brand.another": "Otra idea",
+  "brand.exImg": "Retrato de una chica leyendo junto a la ventana, acuarela suave",
+  "brand.gotCredits": "¡+{n} créditos!",
 };
 
 export default es;
