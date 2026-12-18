@@ -12,7 +12,7 @@ import type { Key } from "../i18n/es";
 import { CANVAS_SIZE, StoryPlayer, formatTime, totalSeconds } from "./player";
 
 type Tab = "personajes" | "guion" | "escenas" | "ver";
-type Props = { loggedIn: boolean; isCreator: boolean; credits: number | null; onLogin: () => void; onProfile: (p: Profile) => void };
+type Props = { loggedIn: boolean; isCreator: boolean; credits: number | null; onLogin: () => void; onProfile: (p: Profile) => void; initialIdea?: { key: number; text: string } | null };
 type Progress = { done: number; total: number; label: string } | null;
 
 const STORY_STYLES = ["Cinemático", "Anime", "Ghibli suave", "Shonen épico", "Cyberpunk", "Documental", "Noir", "Acuarela"];
@@ -82,7 +82,7 @@ function audioDuration(url: string): Promise<number | null> {
   });
 }
 
-export default function StoryStudio({ loggedIn, isCreator, credits, onLogin, onProfile }: Props) {
+export default function StoryStudio({ loggedIn, isCreator, credits, onLogin, onProfile, initialIdea }: Props) {
   const { t, lang } = useI18n();
   const errMsg = (e: unknown) => errText(t, e);
   const [tab, setTab] = useState<Tab>("guion");
@@ -96,7 +96,8 @@ export default function StoryStudio({ loggedIn, isCreator, credits, onLogin, onP
   const abortRef = useRef<AbortController | null>(null);
 
   // Borradores de formulario
-  const [idea, setIdea] = useState("");
+  const [idea, setIdea] = useState(initialIdea?.text ?? "");
+  useEffect(() => { if (initialIdea) setIdea(initialIdea.text); }, [initialIdea]);
   const [minutes, setMinutes] = useState(3);
   const [style, setStyle] = useState("Cinemático");
   const [aspect, setAspect] = useState<Story["aspect"]>("16:9");
