@@ -23,7 +23,8 @@ import { addTask, MAX_RUNNING, patchTask, runningCount } from "./lib/queue";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import InstallCard from "./pwa/InstallCard";
-import { LandingSections, LoopVideo, SHOW_REEL, ShowcaseGallery, type ShowMode } from "./showcase/Showcase";
+import { HeroReel, LandingSections, ShowcaseGallery, type ShowMode } from "./showcase/Showcase";
+import ShowcaseAdmin from "./showcase/ShowcaseAdmin";
 import type { Key } from "./i18n/es";
 
 type ApiResult = { estado?: string; mensaje?: string; request_id?: string; video_url?: string | null; image_url?: string | null };
@@ -662,7 +663,7 @@ export default function App() {
                       </div>
                     ))}
                   </div>
-                ) : <LoopVideo src={SHOW_REEL.src} poster={SHOW_REEL.poster} className="launch-reel" eager />}
+                ) : <HeroReel />}
                 <div className="launch-copy">
                   <h1>{t("home.title")}</h1>
                   {sessionEmail ? null : <p className="launch-sub">{t("show.heroSub")}</p>}
@@ -992,6 +993,7 @@ export default function App() {
             />
           ) : null}
 
+          {screen === "Proyectos" && profile?.is_creator ? <ShowcaseAdmin /> : null}
           {screen === "Proyectos" ? (
             <Library
               loggedIn={!!sessionEmail && supabaseConfigured}
