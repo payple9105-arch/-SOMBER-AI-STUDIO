@@ -15,6 +15,7 @@ import Activities from "./community/Activities";
 import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
 import VoiceMusic from "./editor/VoiceMusic";
 import AiStudio from "./ai/AiStudio";
+import { CreditBurst, ExampleIdeas, GenLoader, LogoMark, Wordmark } from "./Brand";
 import { apiPost, ApiError } from "./lib/generate";
 import { listProjects, type CloudProject } from "./lib/projects";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
@@ -78,6 +79,12 @@ const EXAMPLES: readonly { file: string; mode: LaunchMode; key: Key }[] = [
   { file: "romance", mode: "story", key: "ex.7" },
   { file: "documental", mode: "video", key: "ex.8" },
 ];
+const VIDEO_EXAMPLES = [
+  { file: "cyberpunk", key: "ex.1" }, { file: "cinematico", key: "ex.5" }, { file: "documental", key: "ex.8" },
+] as const satisfies readonly { file: string; key: Key }[];
+const ANIME_EXAMPLES = [
+  { file: "shonen", key: "ex.3" }, { file: "mecha", key: "ex.6" }, { file: "ghibli", key: "ex.2" },
+] as const satisfies readonly { file: string; key: Key }[];
 const WALL_A = ["cinematico", "anime", "cyberpunk", "ghibli", "noir"].map(styleImg);
 const WALL_B = ["mecha", "shonen", "romance", "acuarela", "documental"].map(styleImg);
 const TOOL_THUMBS: Record<string, string> = {
@@ -156,6 +163,16 @@ export default function App() {
   const [password, setPassword] = useState("");
   const [modeAuth, setModeAuth] = useState<"login" | "register">("login");
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [burst, setBurst] = useState<{ id: number; amount: number } | null>(null);
+  const lastCredits = useRef<{ user: string; n: number } | null>(null);
+  // Confeti cuando suben los créditos del mismo usuario (premio de un reto,
+  // compra, regalo). No salta al entrar ni al cambiar de cuenta.
+  useEffect(() => {
+    if (!profile || profile.is_creator) { lastCredits.current = null; return; }
+    const prev = lastCredits.current;
+    if (prev && prev.user === profile.id && profile.credits > prev.n) setBurst({ id: Date.now(), amount: profile.credits - prev.n });
+    lastCredits.current = { user: profile.id, n: profile.credits };
+  }, [profile]);
   const [sessionEmail, setSessionEmail] = useState("");
   const [files, setFiles] = useState<{ id: string; name: string; type: string; url: string }[]>([]);
   const [planActivo, setPlanActivo] = useState("Gratis");
@@ -566,7 +583,7 @@ export default function App() {
     return (
       <div className="app center-screen">
         <form className="login" onSubmit={(e) => void handleAuth(e)}>
-          <div className="brand-row"><span className="logo-mark">S</span><strong>Somber AI Studio</strong></div>
+          <div className="brand-row"><LogoMark size={40} /><Wordmark /></div>
           <div className="login-lang">{langPicker("lang-login")}</div>
           <h1>{modeAuth === "login" ? t("auth.login") : t("auth.register")}</h1>
           <label>{t("auth.email")}<input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required /></label>
@@ -596,8 +613,8 @@ export default function App() {
     <div className="app">
       <aside className="side">
         <button className="brand" onClick={() => setScreen("Inicio")}>
-          <span className="logo-mark">S</span>
-          <strong>Somber<small>AI Studio</small></strong>
+          <LogoMark />
+          <Wordmark />
         </button>
         <nav>
           {NAV.map(([id]) => (
@@ -785,7 +802,8 @@ export default function App() {
                     <button className="btn wide" style={{ marginTop: 10 }} onClick={() => sendToEditor({ kind: "video", src: result.video_url!, name: prompt.slice(0, 30) || "video" })}><Scissors size={16} aria-hidden /> {t("ed.openInEditor")}</button>
                   </>
                 ) : (
-                  <div className={busy ? "preview empty working" : "preview empty"}>{busy ? t("create.working") : t("create.resultHere")}</div>
+                  busy ? <div className="preview gen"><GenLoader title={screen === "Anime" ? (animeOut === "Imagen" ? t("brand.creatingImage") : t("brand.creatingAnime")) : t("brand.creatingVideo")} /></div>
+                  : <ExampleIdeas key={screen} items={screen === "Anime" ? ANIME_EXAMPLES.map((e) => ({ img: styleImg(e.file), text: t(e.key) })) : VIDEO_EXAMPLES.map((e) => ({ img: styleImg(e.file), text: t(e.key) }))} onUse={setPrompt} />
                 )}
               </div>
             </div>
@@ -834,6 +852,8 @@ export default function App() {
                 <p className="label">{result?.video_url ? t("create.result") : t("i2v.selected")}</p>
                 {result?.video_url ? (
                   <video className="preview" controls src={result.video_url} />
+                ) : busy && i2vImage ? (
+                  <div className="preview gen i2v-gen" style={{ backgroundImage: `url(${i2vImage})` }}><GenLoader title={t("brand.creatingVideo")} /></div>
                 ) : i2vImage ? (
                   <img className="preview" src={i2vImage} alt="" />
                 ) : (
@@ -1126,6 +1146,7 @@ export default function App() {
         </section>
       </div>
 
+      <CreditBurst burst={burst} />
       {!cookieOk ? (
         <div className="cookie-bar" role="region" aria-label={t("account.cookies")}>
           <p>{t("cookie.text")}</p>

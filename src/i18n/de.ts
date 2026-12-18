@@ -705,6 +705,21 @@ const de: Dict = {
   "ai.dubTooLong": "Das Video ist länger als 2 Minuten. Kürze es zuerst im Editor.",
   "ai.err.price": "Der Preis hat sich geändert. Lade die Seite neu und versuche es nochmal.",
   "ai.err.voice": "Die Stimme konnte nicht erstellt werden. Versuche eine andere Stimme oder einen anderen Text.",
+  "brand.creating": "Wird erstellt…",
+  "brand.creatingVideo": "Dein Video wird erstellt",
+  "brand.creatingAnime": "Deine Szene wird animiert",
+  "brand.creatingImage": "Dein Bild wird gezeichnet",
+  "brand.creatingAvatar": "Dein Avatar bekommt eine Stimme",
+  "brand.creatingDub": "Dein Video wird synchronisiert",
+  "brand.step1": "Deine Idee wird gelesen",
+  "brand.step2": "Die Szene wird vorbereitet",
+  "brand.step3": "Licht und Bewegung entstehen",
+  "brand.step4": "Letzte Feinschliffe, fast fertig",
+  "brand.exTitle": "Keine Idee? Probier diese",
+  "brand.useIdea": "Diese Idee nutzen",
+  "brand.another": "Andere Idee",
+  "brand.exImg": "Porträt eines Mädchens, das am Fenster liest, sanftes Aquarell",
+  "brand.gotCredits": "+{n} Credits!",
 };
 
 export default de;

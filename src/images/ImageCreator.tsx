@@ -2,6 +2,7 @@
 // describe → 4 imágenes → ábrela en grande → descargar, editar con una frase,
 // quitar el fondo, animarla o crear más con el mismo prompt.
 import { useEffect, useRef, useState } from "react";
+import { ExampleIdeas } from "../Brand";
 import { Download, Eraser, Film, Copy, RefreshCw, Sparkles, Wand2, X, Shuffle, ZoomIn, Scissors } from "lucide-react";
 import { ApiError, paidGenerate } from "../lib/generate";
 import { friendlyError, useI18n, type T } from "../i18n";
@@ -43,6 +44,8 @@ async function downloadUrl(url: string, name: string) {
     window.open(url, "_blank", "noopener");
   }
 }
+
+const IMG_EXAMPLES = [["ghibli", "ex.2"], ["mecha", "ex.6"], ["acuarela", "brand.exImg"]] as const;
 
 export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, onEdit, preset }: Props) {
   const { t } = useI18n();
@@ -213,8 +216,7 @@ export default function ImageCreator({ loggedIn, onLogin, onProfile, onAnimate, 
         </section>
       ) : (
         <div className="creator-empty card">
-          <Sparkles size={28} aria-hidden />
-          <p>{t("img.empty")}</p>
+          <ExampleIdeas items={IMG_EXAMPLES.map(([f, k]) => ({ img: `${import.meta.env.BASE_URL}gallery/styles/${f}.jpg`, text: t(k) }))} onUse={setPrompt} title={t("img.empty")} />
         </div>
       )}
 

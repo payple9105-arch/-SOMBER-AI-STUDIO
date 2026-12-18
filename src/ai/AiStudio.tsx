@@ -1,6 +1,7 @@
 // Estudio IA: avatar que habla, clips automáticos de un vídeo largo y doblaje a otro idioma.
 // Los precios del avatar y del doblaje los calcula (y exige) el servidor; aquí solo se muestran.
 import { useEffect, useMemo, useRef, useState } from "react";
+import { GenLoader } from "../Brand";
 import { Clapperboard, Download, Languages, Scissors, Upload, UserRound, Wand2 } from "lucide-react";
 import { API_URL, apiPost, paidGenerate, type Caption } from "../lib/generate";
 import { uploadToBucket } from "../lib/projects";
@@ -214,7 +215,7 @@ export default function AiStudio({ loggedIn, onLogin, onProfile, toEditor }: Pro
                 </div>
               </>
             ) : (
-              <div className="ai-empty">{busy === "avatar" ? <span className="spinner" aria-hidden /> : <UserRound size={40} strokeWidth={1.4} aria-hidden />}<p className="muted">{busy === "avatar" ? t("ai.avatarWorking") : t("ai.avatarEmpty")}</p></div>
+              busy === "avatar" ? <GenLoader title={t("brand.creatingAvatar")} hint={t("ai.avatarWorking")} stepEvery={20} /> : <div className="ai-empty"><UserRound size={40} strokeWidth={1.4} aria-hidden /><p className="muted">{t("ai.avatarEmpty")}</p></div>
             )}
           </div>
         </div>
@@ -285,6 +286,8 @@ export default function AiStudio({ loggedIn, onLogin, onProfile, toEditor }: Pro
                   <button className="ghost" onClick={() => void save(dubUrl, `somber-dub-${target}.mp4`)}><Download size={16} aria-hidden /> {t("ai.download")}</button>
                 </div>
               </>
+            ) : busy === "dub" ? (
+              <GenLoader title={t("brand.creatingDub")} stepEvery={20} />
             ) : dubFile ? (
               <video src={dubFile.src} controls playsInline className="ai-video" />
             ) : (
