@@ -1,13 +1,14 @@
 // Editor de vídeo con línea de tiempo (al estilo CapCut): clips, textos, música,
 // locución, subtítulos automáticos, filtros, velocidad, dividir, reencuadre y exportar.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Captions, CloudUpload, Download, Film, FilePlus, FolderOpen, Image as ImageIcon, LayoutTemplate, Mic, Music, Pause, Play, Plus, Scissors, Sparkles, Trash2, Type, Upload, ArrowLeft, ArrowRight } from "lucide-react";
+import { Captions, CloudUpload, Download, Film, FilePlus, FolderOpen, Image as ImageIcon, LayoutTemplate, Mic, Music, Pause, Play, Plus, Scissors, Sparkles, Trash2, Type, Upload, ArrowLeft, ArrowRight, Smile, AudioLines, PictureInPicture2, Copy } from "lucide-react";
 import { EditorEngine } from "./engine";
 import {
   FILTER_PRESETS, MOTIONS, SIZE, TEMPLATES, TEXT_ANIMS, TEXT_STYLES, TRANSITIONS, applyTemplate, chunkCaption, clipLength, clipStart,
-  extractAudio, newClip, splitAt, totalLength, uid,
-  type AudioItem, type Aspect, type Clip, type Project, type Template, type TextItem,
+  extractAudio, newClip, splitAt, totalLength, uid, EMOJIS, LABELS, OVERLAY_ANIMS, SFX, SFX_LEN, newOverlay,
+  type AudioItem, type Aspect, type Clip, type Overlay, type Project, type SfxId, type SfxItem, type Template, type TextItem,
 } from "./model";
+import { previewSfx } from "./sfx";
 import { deleteProject, listProjects, openProject, saveProject, uploadLocalMedia, type CloudProject } from "../lib/projects";
 import { paidGenerate } from "../lib/generate";
 import { supabase, type Profile } from "../lib/supabase";
@@ -31,7 +32,7 @@ type Props = {
   generated: { url: string; name: string }[];
   openRequest?: { key: number; id: string } | null;
 };
-type Sel = { type: "clip" | "text" | "audio"; id: string } | null;
+type Sel = { type: "clip" | "text" | "audio" | "layer" | "sfx"; id: string } | null;
 
 const STORAGE = "somber-editor-project";
 const CLOUD = "somber-editor-cloud";
@@ -52,8 +53,29 @@ function loadProject(): Project {
     const p = JSON.parse(localStorage.getItem(STORAGE) || "null") as Project | null;
     if (!p) return EMPTY;
     const keep = (s: string) => s.startsWith("https://");
-    return { ...p, clips: p.clips.filter((c) => keep(c.src)), audios: p.audios.filter((a) => keep(a.src)) };
+    return keepRemote(p);
   } catch { return EMPTY; }
+}
+
+/** Lo que se guarda en este navegador: solo archivos con enlace (los locales se pierden al recargar). */
+function keepRemote(p: Project): Project {
+  const keep = (s: string) => s.startsWith("https://");
+  return {
+    ...p, clips: p.clips.filter((c) => keep(c.src)), audios: p.audios.filter((a) => keep(a.src)),
+    overlays: (p.overlays || []).filter((o) => (o.kind !== "video" && o.kind !== "image") || keep(o.content)), sfx: p.sfx || [],
+  };
+}
+
+/** Fila de cada elemento para que los que coinciden en el tiempo no se tapen. */
+function lanes(items: { start: number; end: number }[]): { lane: number[]; count: number } {
+  const ends: number[] = [];
+  const lane = items.map(() => 0);
+  items.map((x, i) => ({ x, i })).sort((a, b) => a.x.start - b.x.start).forEach(({ x, i }) => {
+    let l = ends.findIndex((e) => e <= x.start + 0.01);
+    if (l < 0) { l = ends.length; ends.push(0); }
+    ends[l] = x.end; lane[i] = l;
+  });
+  return { lane, count: Math.max(1, ends.length) };
 }
 
 function mediaDuration(src: string, kind: "video" | "audio"): Promise<number> {
@@ -88,7 +110,8 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [download, setDownload] = useState<{ url: string; name: string } | null>(null);
-  const [dialog, setDialog] = useState<"" | "voice" | "music" | "projects">("");
+  const [dialog, setDialog] = useState<"" | "voice" | "music" | "projects" | "stickers" | "sfx" | "pip">("");
+  const drag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const [cloud, setCloud] = useState(loadCloud);
   const [projects, setProjects] = useState<CloudProject[] | null>(null);
   const [ttsText, setTtsText] = useState("");
@@ -98,6 +121,11 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   const exportAbort = useRef<AbortController | null>(null);
   const recent = useMemo(() => myRecentImages(), []);
   const total = totalLength(project);
+  const layers = project.overlays || [];
+  const sfxList = project.sfx || [];
+  const layerLanes = lanes(layers);
+  const sfxLanes = lanes(sfxList.map((x) => ({ start: x.start, end: x.start + Math.max(SFX_LEN[x.sfx], 0.6) })));
+  const laneStyle = (l: number) => ({ top: 3 + l * 30, height: 28, bottom: "auto" });
 
   // Motor
   useEffect(() => {
@@ -111,10 +139,7 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     engineRef.current?.setProject(project);
-    try {
-      const keep = (s: string) => s.startsWith("https://");
-      localStorage.setItem(STORAGE, JSON.stringify({ ...project, clips: project.clips.filter((c) => keep(c.src)), audios: project.audios.filter((a) => keep(a.src)) }));
-    } catch { /* sin espacio */ }
+    try { localStorage.setItem(STORAGE, JSON.stringify(keepRemote(project))); } catch { /* sin espacio */ }
   }, [project]);
   useEffect(() => () => { if (download) URL.revokeObjectURL(download.url); }, [download]);
   useEffect(() => { try { localStorage.setItem(CLOUD, JSON.stringify(cloud)); } catch { /* nada */ } }, [cloud]);
@@ -236,6 +261,58 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
     } catch (e) { setNotice(err(e)); } finally { setBusy(""); }
   }
 
+  // Capas: stickers, etiquetas y vídeo/imagen encima (picture-in-picture).
+  // Al añadir una capa el cursor avanza un poco para que se vea entera; las que se
+  // añaden seguidas empiezan todas donde estaba el cursor, no escalonadas.
+  const lastAdd = useRef<{ start: number; shown: number } | null>(null);
+  const addAt = () => (lastAdd.current && Math.abs(time - lastAdd.current.shown) < 0.01 ? lastAdd.current.start : time);
+  function addLayer(o: Overlay) {
+    update((p) => ({ ...p, overlays: [...(p.overlays || []), o] }));
+    setSel({ type: "layer", id: o.id });
+    const shown = o.start + 0.3;
+    lastAdd.current = { start: o.start, shown };
+    engineRef.current?.seek(shown); setTime(shown);
+  }
+  async function addPip(kind: "video" | "image", src: string, name: string) {
+    const dur = kind === "video" ? await mediaDuration(src, "video") : 0;
+    const at = addAt();
+    addLayer(newOverlay(kind, src, name, at, kind === "video" ? { srcDuration: dur, end: at + Math.max(1, Math.min(dur || 4, 10)) } : {}));
+    setDialog("");
+  }
+  function addSfx(id: SfxId) {
+    const x: SfxItem = { id: uid(), sfx: id, start: addAt(), volume: 0.9 };
+    update((p) => ({ ...p, sfx: [...(p.sfx || []), x] }));
+    setSel({ type: "sfx", id: x.id });
+  }
+
+  /** Tocar el vídeo: si hay una capa debajo del dedo, se selecciona y se arrastra. */
+  function canvasPoint(e: React.PointerEvent<HTMLCanvasElement>) {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  }
+  function onCanvasDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    const eng = engineRef.current; if (!eng || playing) return;
+    const pt = canvasPoint(e);
+    const hit = [...layers].reverse().find((o) => {
+      if (time < o.start || time >= o.end) return false;
+      const b = eng.overlayBox(o, time);
+      const hw = Math.max(b.w * b.scale, W * 0.08) / 2, hh = Math.max(b.h * b.scale, H * 0.05) / 2;
+      return Math.abs(pt.x - b.cx) <= hw && Math.abs(pt.y - b.cy) <= hh;
+    });
+    if (!hit) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSel({ type: "layer", id: hit.id });
+    drag.current = { id: hit.id, dx: hit.x - pt.x / W, dy: hit.y - pt.y / H };
+  }
+  function onCanvasMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    const d = drag.current; if (!d) return;
+    const pt = canvasPoint(e);
+    const x = Math.max(0, Math.min(1, pt.x / W + d.dx)), y = Math.max(0, Math.min(1, pt.y / H + d.dy));
+    update((p) => ({ ...p, overlays: (p.overlays || []).map((o) => (o.id === d.id ? { ...o, x, y } : o)) }));
+  }
+  function onCanvasUp() { drag.current = null; }
+
   function pickTemplate(tpl: Template) {
     update((p) => applyTemplate(p, tpl));
     setNotice(t("ed.tpl.applied", { name: t(`ed.tpl.${tpl.id}` as Key) }));
@@ -291,7 +368,7 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   useEffect(() => { if (openRequest && loggedIn) void openCloud(openRequest.id); }, [openRequest?.key, loggedIn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function newProject() {
-    if ((project.clips.length || project.texts.length || project.audios.length) && !window.confirm(t("ed.confirmNew"))) return;
+    if ((project.clips.length || project.texts.length || project.audios.length || layers.length || sfxList.length) && !window.confirm(t("ed.confirmNew"))) return;
     engineRef.current?.pause(); setPlaying(false);
     setProject(EMPTY); setCloud({ id: null, name: "" }); setSel(null); seek(0); setNotice("");
   }
@@ -311,6 +388,11 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   const clip = sel?.type === "clip" ? project.clips.find((c) => c.id === sel.id) : undefined;
   const text = sel?.type === "text" ? project.texts.find((x) => x.id === sel.id) : undefined;
   const aud = sel?.type === "audio" ? project.audios.find((a) => a.id === sel.id) : undefined;
+  const layer = sel?.type === "layer" ? layers.find((o) => o.id === sel.id) : undefined;
+  const sfxSel = sel?.type === "sfx" ? sfxList.find((x) => x.id === sel.id) : undefined;
+  const setLayer = (patch: Partial<Overlay>) => layer && update((p) => ({ ...p, overlays: (p.overlays || []).map((o) => (o.id === layer.id ? { ...o, ...patch } : o)) }));
+  const setSfx = (patch: Partial<SfxItem>) => sfxSel && update((p) => ({ ...p, sfx: (p.sfx || []).map((x) => (x.id === sfxSel.id ? { ...x, ...patch } : x)) }));
+  const selBox = layer && !playing && time >= layer.start && time < layer.end && engineRef.current ? engineRef.current.overlayBox(layer, time) : null;
   const setClip = (patch: Partial<Clip>) => clip && update((p) => ({ ...p, clips: p.clips.map((c) => (c.id === clip.id ? { ...c, ...patch } : c)) }));
   const setText = (patch: Partial<TextItem>) => text && update((p) => ({ ...p, texts: p.texts.map((x) => (x.id === text.id ? { ...x, ...patch } : x)) }));
   const setAud = (patch: Partial<AudioItem>) => aud && update((p) => ({ ...p, audios: p.audios.map((a) => (a.id === aud.id ? { ...a, ...patch } : a)) }));
@@ -393,7 +475,14 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
 
         <div className="ve-stage">
           <div className={`ve-canvas a${project.aspect.replace(":", "x")}`}>
-            <canvas ref={canvasRef} width={W} height={H} />
+            <canvas ref={canvasRef} width={W} height={H} className={layers.length ? "has-layers" : ""}
+              onPointerDown={onCanvasDown} onPointerMove={onCanvasMove} onPointerUp={onCanvasUp} onPointerCancel={onCanvasUp} />
+            {selBox ? (
+              <div className="ve-sel-box" aria-hidden style={{
+                left: `${(100 * (selBox.cx - (selBox.w * selBox.scale) / 2)) / W}%`, top: `${(100 * (selBox.cy - (selBox.h * selBox.scale) / 2)) / H}%`,
+                width: `${(100 * selBox.w * selBox.scale) / W}%`, height: `${(100 * selBox.h * selBox.scale) / H}%`, transform: `rotate(${selBox.rot}deg)`,
+              }} />
+            ) : null}
             {!project.clips.length ? <div className="ve-empty">{t("ed.empty")}</div> : null}
           </div>
           <div className="ve-controls">
@@ -406,6 +495,9 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
               <button className="ghost sm" onClick={tiktokCaptions} disabled={!!busy}><Sparkles size={14} aria-hidden /> {t("ed.tiktokCaps")}</button>
               <button className="ghost sm" onClick={() => setDialog(dialog === "voice" ? "" : "voice")}><Mic size={14} aria-hidden /> {t("ed.voiceover")}</button>
               <button className="ghost sm" onClick={() => setDialog(dialog === "music" ? "" : "music")}><Music size={14} aria-hidden /> {t("ed.music")}</button>
+              <button className="ghost sm" onClick={() => setDialog(dialog === "stickers" ? "" : "stickers")} aria-expanded={dialog === "stickers"}><Smile size={14} aria-hidden /> {t("ed.stickers")}</button>
+              <button className="ghost sm" onClick={() => setDialog(dialog === "sfx" ? "" : "sfx")} aria-expanded={dialog === "sfx"}><AudioLines size={14} aria-hidden /> {t("ed.sounds")}</button>
+              <button className="ghost sm" onClick={() => setDialog(dialog === "pip" ? "" : "pip")} aria-expanded={dialog === "pip"}><PictureInPicture2 size={14} aria-hidden /> {t("ed.pip")}</button>
             </div>
           </div>
 
@@ -435,6 +527,48 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
             </div>
           ) : null}
 
+          {dialog === "stickers" ? (
+            <div className="card ve-dialog">
+              <p className="label">{t("ed.emojis")}</p>
+              <div className="ve-emoji-grid">
+                {EMOJIS.map((em) => <button key={em} onClick={() => addLayer(newOverlay("emoji", em, em, addAt()))} aria-label={`${t("ed.add")} ${em}`}>{em}</button>)}
+              </div>
+              <p className="label">{t("ed.labels")}</p>
+              <div className="ve-label-grid">
+                {LABELS.map((l) => <button key={l} className={`ve-label lb-${l}`} onClick={() => addLayer(newOverlay("label", t(`ed.lb.${l}` as Key), t(`ed.lb.${l}` as Key), addAt(), { label: l, y: 0.78 }))}>{t(`ed.lb.${l}` as Key)}</button>)}
+              </div>
+              <p className="muted small">{t("ed.dragHint")}</p>
+            </div>
+          ) : null}
+          {dialog === "sfx" ? (
+            <div className="card ve-dialog">
+              <p className="label">{t("ed.sfxTitle")}</p>
+              <div className="ve-sfx-grid">
+                {SFX.map((x) => (
+                  <div key={x} className="ve-sfx">
+                    <button className="ve-sfx-play" onClick={() => void previewSfx(x)} aria-label={`${t("ed.listen")}: ${t(`ed.sfx.${x}` as Key)}`}><Play size={13} aria-hidden /> {t(`ed.sfx.${x}` as Key)}</button>
+                    <button className="ve-sfx-add" onClick={() => addSfx(x)} aria-label={`${t("ed.add")}: ${t(`ed.sfx.${x}` as Key)}`}><Plus size={15} aria-hidden /></button>
+                  </div>
+                ))}
+              </div>
+              <p className="muted small">{t("ed.sfxHelp")}</p>
+            </div>
+          ) : null}
+          {dialog === "pip" ? (
+            <div className="card ve-dialog">
+              <p className="label">{t("ed.pipTitle")}</p>
+              <p className="muted small">{t("ed.pipHelp")}</p>
+              <label className="btn-quiet sm upload-btn"><Upload size={14} aria-hidden /> {t("ed.pipPick")}
+                <input hidden type="file" accept="video/*,image/*" onChange={(e) => {
+                  const f = e.target.files?.[0]; e.target.value = "";
+                  if (f) void addPip(f.type.startsWith("video/") ? "video" : "image", URL.createObjectURL(f), f.name);
+                }} />
+              </label>
+              {generated.length ? <div className="ve-lib-list">{generated.map((g) => <button key={g.url} className="lib-item" onClick={() => void addPip(/\.(png|jpe?g|webp)(\?|$)/i.test(g.url) ? "image" : "video", g.url, g.name)}><Plus size={12} aria-hidden /> {g.name}</button>)}</div> : null}
+              {recent.length ? <div className="pick-grid">{recent.slice(0, 8).map((r) => <button key={r.url} onClick={() => void addPip("image", r.url, r.prompt.slice(0, 30))}><img src={r.url} alt="" /></button>)}</div> : null}
+            </div>
+          ) : null}
+
           <div className="ve-timeline card" aria-label={t("ed.timeline")}>
             <input className="ve-scrub" type="range" min={0} max={scale} step={0.05} value={Math.min(time, total)} onChange={(e) => seek(Number(e.target.value))} aria-label={t("view.position")} />
             <div className="ve-track" aria-label={t("ed.trackClips")}>
@@ -456,12 +590,72 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
                 </button>
               ))}
             </div>
+            {layers.length ? (
+              <div className="ve-track" aria-label={t("ed.trackLayers")} style={{ height: 6 + layerLanes.count * 30 }}>
+                {layers.map((o, i) => (
+                  <button key={o.id} className={`ve-item layer${sel?.id === o.id ? " on" : ""}`} style={{ left: pct(o.start), width: pct(o.end - o.start), ...laneStyle(layerLanes.lane[i]) }} onClick={() => { setSel({ type: "layer", id: o.id }); seek(o.start + 0.2); }} title={o.name}>
+                    {o.kind === "emoji" ? <span className="ve-em">{o.content}</span> : o.kind === "label" ? <Smile size={12} aria-hidden /> : <PictureInPicture2 size={12} aria-hidden />}<span>{o.kind === "emoji" ? "" : o.name}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {sfxList.length ? (
+              <div className="ve-track sfx" aria-label={t("ed.trackSfx")} style={{ height: 6 + sfxLanes.count * 30 }}>
+                {sfxList.map((x, i) => (
+                  <button key={x.id} className={`ve-item sfx${sel?.id === x.id ? " on" : ""}`} style={{ left: pct(x.start), width: `max(${pct(SFX_LEN[x.sfx])}, 34px)`, ...laneStyle(sfxLanes.lane[i]) }} onClick={() => { setSel({ type: "sfx", id: x.id }); seek(x.start); }} title={t(`ed.sfx.${x.sfx}` as Key)}>
+                    <AudioLines size={12} aria-hidden /><span>{t(`ed.sfx.${x.sfx}` as Key)}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <div className="ve-playhead" style={{ left: `calc(12px + (100% - 24px) * ${Math.min(time, scale) / scale})` }} />
           </div>
         </div>
 
         <aside className="ve-props card">
-          {!sel || (!clip && !text && !aud) ? <p className="muted small">{t("ed.selectHelp")}</p> : null}
+          {!sel || (!clip && !text && !aud && !layer && !sfxSel) ? <p className="muted small">{t("ed.selectHelp")}</p> : null}
+          {layer ? (
+            <>
+              <p className="label">{layer.kind === "video" || layer.kind === "image" ? t("ed.pip") : t("ed.sticker")} {layer.kind === "emoji" ? layer.content : `· ${layer.name}`}</p>
+              {layer.kind === "label" ? <input value={layer.content} maxLength={40} onChange={(e) => setLayer({ content: e.target.value, name: e.target.value })} aria-label={t("ed.text")} /> : null}
+              <div className="ve-two">
+                <label className="field">{t("ed.from")}<input type="number" min={0} step={0.1} value={Number(layer.start.toFixed(1))} onChange={(e) => { const v = Math.max(0, Number(e.target.value)); setLayer({ start: v, end: Math.max(v + 0.3, layer.end) }); }} /></label>
+                <label className="field">{t("ed.to")}<input type="number" min={0} step={0.1} value={Number(layer.end.toFixed(1))} onChange={(e) => setLayer({ end: Math.max(layer.start + 0.3, Number(e.target.value)) })} /></label>
+              </div>
+              <label className="field">{t("ed.size")}: {Math.round(layer.size * 100)}%<input type="range" min={0.06} max={1} step={0.01} value={layer.size} onChange={(e) => setLayer({ size: Number(e.target.value) })} /></label>
+              <label className="field">{t("ed.rotation")}: {Math.round(layer.rotation)}°<input type="range" min={-180} max={180} step={1} value={layer.rotation} onChange={(e) => setLayer({ rotation: Number(e.target.value) })} /></label>
+              <p className="muted small">{t("ed.dragHint")}</p>
+              <p className="label">{t("ed.anim")}</p>
+              <div className="chips">{OVERLAY_ANIMS.map((x) => <button key={x} className={layer.anim === x ? "on" : ""} onClick={() => setLayer({ anim: x })}>{t(`ed.oa.${x}` as Key)}</button>)}</div>
+              {layer.kind === "video" || layer.kind === "image" ? (
+                <>
+                  <p className="label">{t("ed.shape")}</p>
+                  <div className="chips">{(["rect", "round", "circle"] as const).map((x) => <button key={x} className={(layer.shape || "round") === x ? "on" : ""} onClick={() => setLayer({ shape: x })}>{t(`ed.sh.${x}` as Key)}</button>)}</div>
+                </>
+              ) : null}
+              {layer.kind === "video" ? (
+                <>
+                  <label className="field">{t("ed.trimStart")}: {(layer.in || 0).toFixed(1)}s<input type="range" min={0} max={Math.max(0.1, (layer.srcDuration || 1) - 0.3)} step={0.1} value={layer.in || 0} onChange={(e) => setLayer({ in: Number(e.target.value) })} /></label>
+                  <label className="field">{t("ed.volume")}: {Math.round((layer.volume ?? 0) * 100)}%<input type="range" min={0} max={1} step={0.05} value={layer.volume ?? 0} onChange={(e) => setLayer({ volume: Number(e.target.value) })} /></label>
+                </>
+              ) : null}
+              <div className="ve-prop-actions">
+                <button className="ghost sm" onClick={() => addLayer({ ...layer, id: uid(), x: Math.min(0.95, layer.x + 0.06), y: Math.min(0.95, layer.y + 0.04) })}><Copy size={14} aria-hidden /> {t("ed.duplicate")}</button>
+                <button className="ghost sm" onClick={() => { update((p) => ({ ...p, overlays: (p.overlays || []).filter((o) => o.id !== layer.id) })); setSel(null); }}><Trash2 size={14} aria-hidden /> {t("common.delete")}</button>
+              </div>
+            </>
+          ) : null}
+          {sfxSel ? (
+            <>
+              <p className="label">{t("ed.sound")} · {t(`ed.sfx.${sfxSel.sfx}` as Key)}</p>
+              <label className="field">{t("ed.startAt")}: {sfxSel.start.toFixed(1)}s<input type="range" min={0} max={Math.max(1, total)} step={0.05} value={sfxSel.start} onChange={(e) => setSfx({ start: Number(e.target.value) })} /></label>
+              <label className="field">{t("ed.volume")}: {Math.round(sfxSel.volume * 100)}%<input type="range" min={0} max={1} step={0.05} value={sfxSel.volume} onChange={(e) => setSfx({ volume: Number(e.target.value) })} /></label>
+              <div className="ve-prop-actions">
+                <button className="ghost sm" onClick={() => void previewSfx(sfxSel.sfx)}><Play size={14} aria-hidden /> {t("ed.listen")}</button>
+                <button className="ghost sm" onClick={() => { update((p) => ({ ...p, sfx: (p.sfx || []).filter((x) => x.id !== sfxSel.id) })); setSel(null); }}><Trash2 size={14} aria-hidden /> {t("common.delete")}</button>
+              </div>
+            </>
+          ) : null}
           {clip ? (
             <>
               <p className="label">{clip.kind === "video" ? t("ed.videoClip") : t("ed.imageClip")}</p>

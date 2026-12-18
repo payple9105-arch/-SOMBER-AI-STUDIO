@@ -1,6 +1,7 @@
 // Motor del editor: dibuja la línea de tiempo en un <canvas>, mezcla el audio
 // (vídeos, música y locuciones) y graba el resultado con MediaRecorder.
-import { FADE, SIZE, activeWord, clipAt, clipLength, clipStart, easeOut, filterCss, totalLength, wrapLines, type AudioItem, type Clip, type Project, type TextItem } from "./model";
+import { FADE, LABEL_COLORS, SFX_LEN, SIZE, activeWord, clipAt, clipLength, clipStart, easeOut, filterCss, overlayMotion, totalLength, wrapLines, type AudioItem, type Clip, type Overlay, type Project, type SfxId, type TextItem } from "./model";
+import { sfxBuffer } from "./sfx";
 
 /** Cómo se pinta un clip en este fotograma (movimiento + transición). */
 type Look = { alpha?: number; scale?: number; dx?: number; reveal?: number; blur?: number; motion?: number };
@@ -12,6 +13,10 @@ export class EditorEngine {
   private ctx: CanvasRenderingContext2D;
   private clipMedia = new Map<string, ClipMedia>();
   private audioMedia = new Map<string, AudioMedia>();
+  private layerMedia = new Map<string, ClipMedia>();
+  private sfxBuf = new Map<SfxId, AudioBuffer>();
+  private sfxPlayed = new Set<string>();
+  private sfxLive: AudioBufferSourceNode[] = [];
   private ac?: AudioContext;
   private dest?: MediaStreamAudioDestinationNode;
   private raf = 0;
@@ -39,6 +44,8 @@ export class EditorEngine {
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
     for (const c of p.clips) this.media(c);
     for (const a of p.audios) this.audio(a);
+    for (const o of p.overlays || []) if (o.kind === "video" || o.kind === "image") this.layer(o);
+    for (const x of p.sfx || []) if (!this.sfxBuf.has(x.sfx)) void sfxBuffer(x.sfx).then((b) => this.sfxBuf.set(x.sfx, b)).catch(() => {});
     if (this.playing) { this.current = -1; } else this.draw(this.t);
   }
 
@@ -64,6 +71,93 @@ export class EditorEngine {
     // Los vídeos divididos comparten archivo: cada trozo tiene su propio elemento.
     if (m.video && m.video.src !== c.src) m.video.src = c.src;
     return m;
+  }
+
+  private layer(o: Overlay): ClipMedia {
+    let m = this.layerMedia.get(o.id);
+    if (!m) {
+      m = {};
+      if (o.kind === "video") {
+        const v = document.createElement("video");
+        v.crossOrigin = "anonymous"; v.playsInline = true; v.preload = "auto"; v.muted = false; v.src = o.content;
+        v.onloadeddata = () => { if (!this.playing) this.draw(this.t); };
+        v.onseeked = () => { if (!this.playing) this.draw(this.t); };
+        m.video = v;
+      } else {
+        const img = new Image();
+        img.crossOrigin = "anonymous"; img.src = o.content;
+        img.onload = () => { if (!this.playing) this.draw(this.t); };
+        m.img = img;
+      }
+      this.layerMedia.set(o.id, m);
+    }
+    if (m.video && m.video.src !== o.content) m.video.src = o.content;
+    if (m.img && m.img.src !== o.content) m.img.src = o.content;
+    return m;
+  }
+
+  /** Caja de una capa en el lienzo (px), para dibujarla y para tocarla y moverla. */
+  overlayBox(o: Overlay, t = this.t): { cx: number; cy: number; w: number; h: number; rot: number; scale: number; alpha: number } {
+    const { width: W, height: H } = this.canvas;
+    const mo = overlayMotion(o, t);
+    const w = o.size * Math.min(W, H);
+    let h = w;
+    if (o.kind === "label") h = w * 0.26;
+    else if (o.kind === "video" || o.kind === "image") {
+      const m = this.layerMedia.get(o.id);
+      const sw = m?.video?.videoWidth || m?.img?.naturalWidth || 16, sh = m?.video?.videoHeight || m?.img?.naturalHeight || 9;
+      h = o.shape === "circle" ? w : (w * sh) / sw;
+    }
+    return { cx: o.x * W, cy: (o.y + mo.dy) * H, w, h, rot: o.rotation + mo.rot, scale: mo.scale, alpha: mo.alpha };
+  }
+
+  private drawOverlay(o: Overlay, t: number) {
+    const b = this.overlayBox(o, t);
+    const c = this.ctx;
+    c.save();
+    c.globalAlpha = Math.max(0, Math.min(1, b.alpha));
+    c.translate(b.cx, b.cy);
+    c.rotate((b.rot * Math.PI) / 180);
+    c.scale(b.scale, b.scale);
+    const { w, h } = b;
+    if (o.kind === "emoji") {
+      c.font = `${Math.round(w * 0.86)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+      c.textAlign = "center"; c.textBaseline = "middle";
+      c.shadowColor = "rgba(0,0,0,.35)"; c.shadowBlur = w * 0.06; c.shadowOffsetY = w * 0.02;
+      c.fillText(o.content, 0, h * 0.04);
+    } else if (o.kind === "label") {
+      const [bg, fg] = LABEL_COLORS[o.label || "follow"];
+      c.shadowColor = "rgba(0,0,0,.4)"; c.shadowBlur = h * 0.3; c.shadowOffsetY = h * 0.08;
+      c.fillStyle = bg;
+      c.beginPath(); c.roundRect(-w / 2, -h / 2, w, h, h / 2); c.fill();
+      c.shadowColor = "transparent";
+      let fs = h * 0.5;
+      c.font = `900 ${fs}px Figtree, system-ui, sans-serif`;
+      const tw = c.measureText(o.content).width;
+      if (tw > w * 0.84) { fs *= (w * 0.84) / tw; c.font = `900 ${fs}px Figtree, system-ui, sans-serif`; }
+      c.fillStyle = fg; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(o.content, 0, h * 0.03);
+    } else {
+      const m = this.layer(o);
+      const src = m.video && m.video.readyState >= 2 ? m.video : m.img?.complete && m.img.naturalWidth ? m.img : null;
+      c.beginPath();
+      if (o.shape === "circle") c.arc(0, 0, w / 2, 0, Math.PI * 2);
+      else c.roundRect(-w / 2, -h / 2, w, h, o.shape === "round" ? w * 0.07 : 0);
+      c.save();
+      c.shadowColor = "rgba(0,0,0,.45)"; c.shadowBlur = w * 0.06; c.fillStyle = "#000"; c.fill();
+      c.restore();
+      c.save();
+      c.clip();
+      if (src) {
+        const sw = src instanceof HTMLVideoElement ? src.videoWidth : src.naturalWidth;
+        const sh = src instanceof HTMLVideoElement ? src.videoHeight : src.naturalHeight;
+        const k = Math.max(w / sw, h / sh);
+        c.drawImage(src, (-sw * k) / 2, (-sh * k) / 2, sw * k, sh * k);
+      }
+      c.restore();
+      c.lineWidth = Math.max(2, w * 0.012); c.strokeStyle = "rgba(255,255,255,.92)"; c.stroke();
+    }
+    c.restore();
   }
 
   private audio(a: AudioItem): AudioMedia {
@@ -234,7 +328,18 @@ export class EditorEngine {
         this.drawSource(next, nm, inc);
       }
     }
+    const layers = (p.overlays || []).filter((o) => t >= o.start && t < o.end);
+    for (const o of layers) {
+      if (o.kind !== "video" && o.kind !== "image") continue;
+      const m = this.layer(o);
+      if (!this.playing && m.video) {
+        const want = (o.in || 0) + (t - o.start);
+        if (Math.abs(m.video.currentTime - want) > 0.05) m.video.currentTime = Math.min(want, Math.max(0, (m.video.duration || want) - 0.05));
+      }
+      this.drawOverlay(o, t);
+    }
     for (const x of p.texts) if (t >= x.start && t < x.end && x.text.trim()) this.drawText(x, t);
+    for (const o of layers) if (o.kind === "emoji" || o.kind === "label") this.drawOverlay(o, t);
     return hit?.index ?? -1;
   }
 
@@ -252,6 +357,44 @@ export class EditorEngine {
       if (m.el.paused) { m.el.currentTime = want; void m.el.play().catch(() => {}); }
       else if (Math.abs(m.el.currentTime - want) > 0.3) m.el.currentTime = want;
     }
+  }
+
+  private syncLayers(t: number) {
+    for (const o of this.project.overlays || []) {
+      if (o.kind !== "video") continue;
+      const m = this.layer(o); const v = m.video!;
+      const local = t - o.start;
+      if (local < 0 || t >= o.end) { if (!v.paused) v.pause(); continue; }
+      if (this.ac && !m.gain) m.gain = this.route(v);
+      const vol = o.volume ?? 0;
+      if (m.gain) m.gain.gain.value = vol; else v.volume = vol;
+      const want = (o.in || 0) + local;
+      if (v.paused) { if (!v.ended) { v.currentTime = want; void v.play().catch(() => {}); } }
+      else if (Math.abs(v.currentTime - want) > 0.35) v.currentTime = want;
+    }
+  }
+
+  private syncSfx(t: number) {
+    if (!this.ac) return;
+    for (const x of this.project.sfx || []) {
+      const local = t - x.start;
+      if (local < 0 || local >= SFX_LEN[x.sfx] || this.sfxPlayed.has(x.id)) continue;
+      const buf = this.sfxBuf.get(x.sfx);
+      if (!buf) continue;
+      this.sfxPlayed.add(x.id);
+      const src = this.ac.createBufferSource();
+      src.buffer = buf;
+      const g = this.ac.createGain(); g.gain.value = x.volume;
+      src.connect(g); g.connect(this.ac.destination); if (this.dest) g.connect(this.dest);
+      src.start(0, local);
+      src.onended = () => { this.sfxLive = this.sfxLive.filter((s) => s !== src); };
+      this.sfxLive.push(src);
+    }
+  }
+
+  private stopSfx() {
+    for (const s of this.sfxLive) { try { s.stop(); } catch { /* ya parado */ } }
+    this.sfxLive = []; this.sfxPlayed.clear();
   }
 
   private enterClip(i: number, t: number) {
@@ -290,6 +433,8 @@ export class EditorEngine {
         if (v && !v.paused && Math.abs(v.currentTime - want) > 0.35) v.currentTime = want;
       }
       this.syncAudio(t);
+      this.syncLayers(t);
+      this.syncSfx(t);
       this.onTick?.(t);
       this.raf = requestAnimationFrame(loop);
     };
@@ -301,6 +446,8 @@ export class EditorEngine {
     cancelAnimationFrame(this.raf);
     for (const [, m] of this.clipMedia) m.video?.pause();
     for (const [, m] of this.audioMedia) m.el.pause();
+    for (const [, m] of this.layerMedia) m.video?.pause();
+    this.stopSfx();
   }
 
   seek(t: number) {
@@ -318,6 +465,8 @@ export class EditorEngine {
     this.ensureAudio();
     for (const c of this.project.clips) { const m = this.media(c); if (m.video && !m.gain) m.gain = this.route(m.video); }
     for (const a of this.project.audios) { const m = this.audio(a); if (!m.gain) m.gain = this.route(m.el); }
+    for (const o of this.project.overlays || []) if (o.kind === "video") { const m = this.layer(o); if (m.video && !m.gain) m.gain = this.route(m.video); }
+    await Promise.all((this.project.sfx || []).map(async (x) => { this.sfxBuf.set(x.sfx, await sfxBuffer(x.sfx)); }));
     try { this.ctx.getImageData(0, 0, 1, 1); } catch { throw new Error("view.tainted"); }
     const stream = new MediaStream([...this.canvas.captureStream(30).getVideoTracks(), ...(this.dest?.stream.getAudioTracks() ?? [])]);
     const types = ["video/mp4;codecs=avc1,mp4a", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"];
@@ -346,6 +495,7 @@ export class EditorEngine {
     this.pause();
     for (const [, m] of this.clipMedia) m.video?.removeAttribute("src");
     for (const [, m] of this.audioMedia) m.el.removeAttribute("src");
+    for (const [, m] of this.layerMedia) m.video?.removeAttribute("src");
     void this.ac?.close();
   }
 }
