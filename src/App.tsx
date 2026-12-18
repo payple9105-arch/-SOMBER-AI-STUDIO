@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift, Plus, Shuffle, X, ArrowRight,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift, Plus, Shuffle, X, ArrowRight, Wand2,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -14,6 +14,7 @@ import Community from "./community/Community";
 import Activities from "./community/Activities";
 import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
 import VoiceMusic from "./editor/VoiceMusic";
+import AiStudio from "./ai/AiStudio";
 import { apiPost, ApiError } from "./lib/generate";
 import { listProjects, type CloudProject } from "./lib/projects";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
@@ -43,6 +44,7 @@ const NAV = [
   ["Actividades", "Actividades"],
   ["Editor", "Editor"],
   ["Voces", "Voces y música"],
+  ["IA", "Estudio IA"],
   ["Proyectos", "Mis proyectos"],
   ["Nube", "Nube"],
   ["Planes", "Planes y créditos"],
@@ -51,7 +53,7 @@ const NAV = [
 
 const ICONS: Record<string, LucideIcon> = {
   Inicio: LayoutGrid, Asistente: MessageSquare, "Crear video": Clapperboard, Imagenes: ImagePlus, "Imagen a Video": ImageIcon,
-  Anime: Brush, Historias: BookOpen, Comunidad: Users, Actividades: Gift, Editor: Scissors, Voces: Music, Proyectos: FolderOpen, Nube: Cloud,
+  Anime: Brush, Historias: BookOpen, Comunidad: Users, Actividades: Gift, Editor: Scissors, Voces: Music, IA: Wand2, Proyectos: FolderOpen, Nube: Cloud,
   Planes: CreditCard, Cuenta: User,
 };
 
@@ -61,7 +63,7 @@ const base = import.meta.env.BASE_URL;
 const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}gallery/mesa.jpg`, `${base}gallery/portrait.jpg`];
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
-const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Actividades", "Editor", "Voces"] as const;
+const TOOLS = ["IA", "Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Editor", "Voces"] as const;
 
 type LaunchMode = "video" | "image" | "story";
 const LAUNCH_MODES: readonly LaunchMode[] = ["video", "image", "story"];
@@ -81,12 +83,12 @@ const WALL_B = ["mecha", "shonen", "romance", "acuarela", "documental"].map(styl
 const TOOL_THUMBS: Record<string, string> = {
   Asistente: `${base}gallery/hero.jpg`, "Crear video": styleImg("cinematico"), Imagenes: styleImg("acuarela"),
   "Imagen a Video": `${base}gallery/mesa.jpg`, Anime: styleImg("shonen"), Historias: styleImg("ghibli"),
-  Comunidad: styleImg("romance"), Actividades: `${base}gallery/neon.jpg`, Editor: styleImg("documental"), Voces: styleImg("noir"),
+  Comunidad: styleImg("romance"), Actividades: `${base}gallery/neon.jpg`, Editor: styleImg("documental"), Voces: styleImg("noir"), IA: `${base}gallery/portrait.jpg`,
 };
-const TOOL_BADGE: Record<string, "new" | "popular"> = { Editor: "new", Voces: "new", Comunidad: "new", Imagenes: "popular", Historias: "popular" };
+const TOOL_BADGE: Record<string, "new" | "popular"> = { IA: "new", Editor: "new", Comunidad: "new", Imagenes: "popular", Historias: "popular" };
 const SHEET: readonly { id: Screen; label: Key }[] = [
   { id: "Crear video", label: "launch.video" }, { id: "Imagenes", label: "launch.image" }, { id: "Historias", label: "launch.story" },
-  { id: "Anime", label: "nav.Anime" }, { id: "Editor", label: "nav.Editor" }, { id: "Voces", label: "nav.Voces" },
+  { id: "Anime", label: "nav.Anime" }, { id: "Editor", label: "nav.Editor" }, { id: "IA", label: "nav.IA" },
 ];
 
 const GREETING = "__greeting__";
@@ -944,6 +946,15 @@ export default function App() {
               onLogin={() => setScreen("Entrar")}
               onProfile={setProfile}
               initialIdea={storyIdea}
+            />
+          ) : null}
+
+          {screen === "IA" ? (
+            <AiStudio
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              toEditor={(items) => { setEditorInbox((l) => [...l, ...items]); go("Editor"); }}
             />
           ) : null}
 

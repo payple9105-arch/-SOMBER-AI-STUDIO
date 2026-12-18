@@ -37,3 +37,18 @@ Planes (en `server.py`, `PLANS`): Basico 4,99 → 100 créditos/mes, Pro 9,99 �
 Las funciones de base de datos están en `supabase/006_billing.sql`.
 
 `DELETE /account` borra la cuenta del usuario, sus archivos y cancela su suscripción (RGPD).
+
+## Estudio IA (avatar que habla, clips automáticos y doblaje)
+
+- `POST /avatar`: foto + texto + voz. El servidor crea la voz y anima la foto con `fal-ai/kling-video/v1/standard/ai-avatar`.
+- `POST /dub`: dobla un vídeo MP4/MOV subido al bucket `media` (máximo 2 minutos) con `fal-ai/elevenlabs/dubbing`.
+- `POST /clips/suggest`: elige los mejores momentos de una transcripción (Claude; sin clave usa una elección local).
+- `GET /costs`: precios actuales.
+
+El precio del avatar y del doblaje lo calcula el servidor y lo exige Supabase (`server_claim_job_min`, en `supabase/008_job_price.sql`).
+Se puede cambiar en Render sin tocar el código:
+
+| Variable | Por defecto | Qué es |
+| --- | --- | --- |
+| `AVATAR_CREDITS_PER_SEC` | 3 | Créditos por segundo de avatar (coste fal ≈ 0,056 $/s) |
+| `DUB_CREDITS_PER_MIN` | 30 | Créditos por minuto empezado de doblaje (coste fal ≈ 0,60 $/min) |

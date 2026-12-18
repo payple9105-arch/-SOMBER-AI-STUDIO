@@ -21,6 +21,16 @@ async function userId(): Promise<string> {
   return id;
 }
 
+/** Sube un archivo a un bucket propio del usuario y devuelve su enlace público. */
+export async function uploadToBucket(bucket: "media" | "uploads", blob: Blob, name = ""): Promise<string> {
+  if (!supabase) throw new Error("err.unavailable");
+  const me = await userId();
+  const path = `${me}/${uid()}.${extFor(blob.type, name)}`;
+  const { error } = await supabase.storage.from(bucket).upload(path, blob, { contentType: blob.type || undefined });
+  if (error) throw error;
+  return supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+}
+
 /** Sube a la nube los archivos locales (blob:) del proyecto y devuelve el proyecto con enlaces https. */
 export async function uploadLocalMedia(p: Project, onProgress?: (done: number, total: number) => void): Promise<Project> {
   if (!supabase) throw new Error("err.unavailable");

@@ -375,7 +375,7 @@ img.preview { object-fit: contain; max-height: 520px; }
 .stories { display: grid; gap: 16px; }
 .stories-head { align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .stories-pick { display: flex; gap: 8px; align-items: center; }
-.stories select, .viewer select {
+.stories select, .viewer select, .vm select, .ai-studio select, .ve-dialog select {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   border-radius: var(--r-ctrl); padding: 8px 10px; min-height: 38px; max-width: 260px;
 }
@@ -815,3 +815,54 @@ h2.flush { margin: 0 0 12px; display: flex; gap: 8px; align-items: center; }
 @media (max-width: 760px) { .cookie-bar { bottom: 84px; } }
 .project-btn { text-align: left; color: var(--text); font: inherit; width: 100%; }
 .project-btn:hover { border-color: var(--violet); }
+
+/* --- Estudio IA ------------------------------------------------------------ */
+.ai-studio { display: grid; gap: 16px; }
+.ai-tabs { display: flex; gap: 6px; padding: 4px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: 999px; width: max-content; max-width: 100%; overflow-x: auto; }
+.ai-tabs button {
+  display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
+  border: 0; border-radius: 999px; background: transparent; color: var(--muted); padding: 0 16px; min-height: 40px; font-weight: 600; font-size: 14px;
+}
+.ai-tabs button.on { background: var(--violet-deep); color: #fff; }
+.ai-tabs button:disabled { opacity: .45; }
+.ai-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ai-form { display: grid; gap: 12px; }
+.ai-form textarea { min-height: 110px; }
+.ai-face-row { display: flex; gap: 14px; align-items: flex-start; }
+.ai-face {
+  width: 120px; height: 150px; flex: none; border-radius: 16px; border: 1.5px dashed var(--line); background: var(--panel-2);
+  display: grid; place-items: center; align-content: center; gap: 6px; text-align: center; color: var(--muted); font-size: 13px; cursor: pointer; overflow: hidden;
+}
+.ai-face.has { border-style: solid; border-color: var(--violet); }
+.ai-face img { width: 100%; height: 100%; object-fit: cover; }
+.ai-recent { min-width: 0; display: grid; gap: 6px; }
+.ai-recent .pick-grid button.on { outline: 2px solid var(--violet); outline-offset: 1px; }
+.ai-result { display: grid; gap: 12px; min-height: 320px; align-content: start; }
+.ai-video { width: 100%; max-height: 70vh; border-radius: 12px; background: #000; display: block; }
+.ai-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-actions .btn, .ai-actions .ghost { display: inline-flex; align-items: center; gap: 8px; }
+.ai-empty { display: grid; place-items: center; text-align: center; gap: 10px; min-height: 280px; color: var(--muted); }
+.ai-empty p { max-width: 30ch; }
+.ai-clips { display: grid; gap: 16px; }
+.ai-clips .ai-form { max-width: 640px; }
+.ai-opts { display: flex; gap: 22px; flex-wrap: wrap; }
+.ai-clip-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+.ai-clip { padding: 0; overflow: hidden; display: grid; }
+.ai-clip video { width: 100%; aspect-ratio: 16 / 9; background: #000; object-fit: contain; display: block; }
+.ai-clip-body { display: grid; gap: 6px; padding: 12px 14px 14px; }
+.ai-clip-body .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 4px; }
+.spinner { width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--violet); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+@media (max-width: 900px) {
+  .ai-grid { grid-template-columns: 1fr; }
+  .ai-tabs { width: 100%; border-radius: 18px; }
+  .ai-tabs button {
+    flex: 1; flex-direction: column; justify-content: center; gap: 3px; padding: 6px 4px; min-height: 56px;
+    border-radius: 14px; white-space: normal; font-size: 12.5px; line-height: 1.15; text-align: center;
+  }
+  .ai-face { width: 104px; height: 130px; }
+  .ai-result { min-height: 0; }
+  .ai-empty { min-height: 180px; }
+}
+.ai-studio select, .vm select { max-width: none; width: 100%; }

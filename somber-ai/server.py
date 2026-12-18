@@ -23,6 +23,7 @@ from prompting import (  # noqa: E402
     fal_app_root,
     local_enhance,
 )
+import aitools  # noqa: E402
 from story import (  # noqa: E402
     CHAPTER_SCHEMA,
     LANG_NAMES,
@@ -39,7 +40,7 @@ from story import (  # noqa: E402
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("somber-ai")
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 
 app = FastAPI(
     title="SOMBER AI API",
@@ -84,6 +85,8 @@ MODELS: dict[str, str] = {
     "stt": os.getenv("FAL_STT_MODEL", "fal-ai/whisper"),
     "music": os.getenv("FAL_MUSIC_MODEL", "fal-ai/stable-audio"),
     "upscale": os.getenv("FAL_UPSCALE_MODEL", "fal-ai/esrgan"),
+    "avatar": os.getenv("FAL_AVATAR_MODEL", "fal-ai/kling-video/v1/standard/ai-avatar"),
+    "dub": os.getenv("FAL_DUB_MODEL", "fal-ai/elevenlabs/dubbing"),
 }
 FAL_MODEL = MODELS["video"]  # compatibilidad
 HTTP_TIMEOUT = 60.0
@@ -116,7 +119,7 @@ TTS_VOICES: dict[str, tuple[str, str]] = {
 }
 _hits: dict[str, deque[float]] = defaultdict(deque)
 
-JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el", "image_edit", "bg", "stt", "music", "upscale"]
+JobKind = Literal["video", "i2v", "image", "image_ref", "tts", "tts_el", "image_edit", "bg", "stt", "music", "upscale", "avatar", "dub"]
 
 
 def _client_ip(request: Request) -> str:
@@ -329,7 +332,13 @@ async def _safe_refund(user_id: str, job_id: str, request_id: str | None, error:
 
 
 async def _paid_submit(
-    http_request: Request, job_id: str, kind: JobKind, payload: dict[str, Any], model: str | None = None
+    http_request: Request,
+    job_id: str,
+    kind: JobKind,
+    payload: dict[str, Any],
+    model: str | None = None,
+    min_credits: int | None = None,
+    prepare: Any = None,
 ) -> dict[str, Any]:
     """Comprueba sesión y pago en Supabase, envía a fal.ai y devuelve el crédito si falla."""
     _require_fal()
@@ -340,10 +349,19 @@ async def _paid_submit(
         )
     user_id = await _current_user(http_request)
     # El trabajo tiene que estar cobrado y no usado antes. Esto lo decide Supabase.
-    claimed = await _rpc("server_claim_job", {"p_user_id": user_id, "p_job_id": job_id})
+    if min_credits is None:
+        claimed = await _rpc("server_claim_job", {"p_user_id": user_id, "p_job_id": job_id})
+    else:
+        # Trabajos caros: el precio lo calcula el servidor, no la app.
+        claimed = await _rpc("server_claim_job_min", {"p_user_id": user_id, "p_job_id": job_id, "p_min": min_credits})
     if claimed is not True:
-        raise HTTPException(status_code=402, detail="Este trabajo no está pagado o ya se usó.")
+        detail = "Este trabajo no está pagado o ya se usó."
+        if min_credits is not None:
+            detail = "Este trabajo no está pagado, no cubre el precio o ya se usó."
+        raise HTTPException(status_code=402, detail=detail)
     try:
+        if prepare is not None:
+            payload = await prepare(payload)
         result = await _fal_submit(kind, payload, model)
     except HTTPException as exc:
         await _safe_refund(user_id, job_id, None, str(exc.detail))
@@ -823,6 +841,156 @@ async def enhance(request: EnhanceRequest, http_request: Request):
         except HTTPException:
             logger.warning("Fallo el mejorador con IA; se usa el local")
     return {"prompt": local_enhance(request.text, request.kind, request.style), "fuente": "local"}
+
+
+# --- Paquete IA: avatar que habla, doblaje y clips automáticos --------------
+class AvatarRequest(BaseModel):
+    image: str = Field(..., max_length=1000)
+    text: str = Field(..., min_length=2, max_length=aitools.AVATAR_MAX_CHARS)
+    voice: str = Field(default="ef_dora")
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class DubRequest(BaseModel):
+    video: str = Field(..., max_length=1000)
+    target_lang: str = Field(..., pattern=r"^[a-z]{2}$")
+    job_id: str = Field(..., pattern=UUID_PATTERN)
+
+
+class ClipSegment(BaseModel):
+    start: float = Field(..., ge=0, le=36000)
+    end: float = Field(..., ge=0, le=36000)
+    text: str = Field(..., max_length=500)
+
+
+class ClipsRequest(BaseModel):
+    segments: list[ClipSegment] = Field(..., min_length=1, max_length=800)
+    count: int = Field(default=3, ge=1, le=5)
+    seconds: int = Field(default=30, ge=10, le=90)
+    lang: LangCode = "es"
+
+
+MEDIA_PREFIX = f"{SUPABASE_URL}/storage/v1/object/public/media/"
+
+
+async def _fal_run(model: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Llamada directa (sin cola) para pasos rápidos, como la voz del avatar."""
+    _require_fal()
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            r = await client.post(f"https://fal.run/{model}", headers=_fal_headers(), json=payload)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=502, detail="No se pudo crear la voz del avatar.")
+    if r.status_code >= 400:
+        logger.error("fal.ai rechazó la voz: %s", r.text[:500])
+        raise HTTPException(status_code=502, detail="No se pudo crear la voz del avatar.")
+    return r.json()
+
+
+async def _video_duration(url: str) -> float | None:
+    """Duración de un MP4/MOV del bucket 'media' leyendo solo sus cabeceras."""
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        head = await client.head(url)
+        if head.status_code >= 400:
+            return None
+        size = int(head.headers.get("content-length") or 0)
+        if size <= 0:
+            return None
+
+        async def read(a: int, b: int) -> bytes:
+            r = await client.get(url, headers={"Range": f"bytes={a}-{b}"})
+            if r.status_code not in (200, 206):
+                return b""
+            # Si el servidor ignora el rango devuelve el archivo entero: recortamos.
+            return r.content if r.status_code == 206 else r.content[a : b + 1]
+
+        return await aitools.mp4_duration(read, size)
+
+
+@app.get("/costs")
+async def ai_costs():
+    return aitools.costs()
+
+
+@app.post("/avatar")
+async def talking_avatar(request: AvatarRequest, http_request: Request):
+    """Avatar que habla: una foto dice el texto con la voz elegida."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    if request.voice not in TTS_VOICES:
+        raise HTTPException(status_code=400, detail="Voz no disponible.")
+    image = _https_image(request.image)
+    text = request.text.strip()
+    if len(text) < 2:
+        raise HTTPException(status_code=400, detail="Escribe lo que dirá el avatar.")
+    tts_kind, tts_model = TTS_VOICES[request.voice]
+
+    async def with_voice(payload: dict[str, Any]) -> dict[str, Any]:
+        if tts_kind == "tts_el":
+            voice = await _fal_run(tts_model, {"text": text, "voice": request.voice})
+        else:
+            voice = await _fal_run(tts_model, {"prompt": text, "voice": request.voice, "speed": 1.0})
+        audio = _extract_audio(voice)
+        if not audio:
+            raise HTTPException(status_code=502, detail="No se pudo crear la voz del avatar.")
+        return {**payload, "audio_url": audio}
+
+    payload = {"image_url": image, "prompt": "La persona habla a cámara con naturalidad."}
+    return await _paid_submit(
+        http_request, request.job_id, "avatar", payload,
+        min_credits=aitools.avatar_credits(text), prepare=with_voice,
+    )
+
+
+@app.post("/dub")
+async def dub_video(request: DubRequest, http_request: Request):
+    """Doblaje: traduce la voz de un vídeo a otro idioma manteniendo el timbre."""
+    _check_rate_limit(_client_ip(http_request), "image", IMAGE_RATE_LIMIT)
+    if request.target_lang not in aitools.DUB_LANGS:
+        raise HTTPException(status_code=400, detail="Idioma no disponible para doblaje.")
+    if not request.video.startswith(MEDIA_PREFIX) or ".." in request.video:
+        raise HTTPException(status_code=400, detail="Sube el vídeo desde la app para doblarlo.")
+    try:
+        seconds = await _video_duration(request.video)
+    except httpx.HTTPError:
+        seconds = None
+    if not seconds:
+        raise HTTPException(status_code=400, detail="No se pudo leer el vídeo. Usa un MP4 o MOV.")
+    if seconds > aitools.DUB_MAX_SEC + 1:
+        raise HTTPException(status_code=400, detail="El vídeo es demasiado largo para doblarlo (máximo 2 minutos).")
+    payload = {"video_url": request.video, "target_lang": request.target_lang}
+    return await _paid_submit(
+        http_request, request.job_id, "dub", payload, min_credits=aitools.dub_credits(seconds)
+    )
+
+
+@app.post("/clips/suggest")
+async def suggest_clips(request: ClipsRequest, http_request: Request):
+    """Clips automáticos: elige los mejores momentos de la transcripción."""
+    _check_rate_limit(_client_ip(http_request), "chat", CHAT_RATE_LIMIT)
+    segments = [
+        {"start": s.start, "end": max(s.end, s.start + 0.3), "text": s.text.strip()}
+        for s in sorted(request.segments, key=lambda x: x.start)
+        if s.text.strip()
+    ]
+    if not segments:
+        raise HTTPException(status_code=400, detail="No hay texto para elegir clips.")
+    if sum(len(s["text"]) for s in segments) > 60000:
+        raise HTTPException(status_code=400, detail="La transcripción es demasiado larga.")
+    clips: list[dict[str, Any]] = []
+    if ANTHROPIC_API_KEY:
+        try:
+            reply = await _llm(
+                aitools.CLIPS_SYSTEM,
+                [{"role": "user", "content": aitools.clips_prompt(segments, request.count, request.seconds, LANG_NAMES[request.lang])}],
+                max_tokens=1200,
+            )
+            clips = aitools.parse_clips(reply, segments, request.count, request.seconds)
+        except HTTPException:
+            logger.warning("Fallo la IA de clips; se usa la elección local")
+    fuente = "ia" if clips else "local"
+    if not clips:
+        clips = aitools.fallback_clips(segments, request.count, request.seconds)
+    return {"clips": clips, "fuente": fuente}
 
 
 # --- Pagos con Stripe ------------------------------------------------------
