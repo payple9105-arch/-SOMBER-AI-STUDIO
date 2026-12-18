@@ -640,7 +640,7 @@ export default function App() {
                 <div className="styles">
                   {(screen === "Anime" ? ANIME_STYLES : STYLES).map(([name, file]) => (
                     <button key={name} type="button" className={look === name ? "style-card on" : "style-card"} onClick={() => setLook(name)}>
-                      <img src={`${base}gallery/${file}.jpg`} alt="" onError={(e) => { (e.target as HTMLImageElement).style.opacity = "0.3"; }} />
+                      <img src={`${base}gallery/styles/${file}.jpg`} alt="" onError={(e) => { (e.target as HTMLImageElement).style.opacity = "0.3"; }} />
                       <span>{t(`style.${name}` as Key)}</span>
                     </button>
                   ))}
