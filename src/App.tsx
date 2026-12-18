@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   LayoutGrid, MessageSquare, Clapperboard, Image as ImageIcon, Sparkles, Scissors, Music, Brush,
-  FolderOpen, Cloud, CreditCard, User, Send, Upload, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift,
+  FolderOpen, Cloud, CreditCard, User, Send, Upload, Search, RotateCcw, BookOpen, ImagePlus, Users, Gift, Plus, Shuffle, X, ArrowRight,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -61,6 +61,32 @@ const COVERS = [`${base}gallery/hero.jpg`, `${base}gallery/neon.jpg`, `${base}ga
 const STYLES = [["Cinemático","cinematico"],["Anime","anime"],["Cyberpunk","cyberpunk"],["Documental","documental"],["Noir","noir"]] as const;
 const ANIME_STYLES = [["Shonen épico","shonen"],["Ghibli suave","ghibli"],["Noir urbano","noir"],["Mecha nocturno","mecha"],["Romance pastel","romance"]] as const;
 const TOOLS = ["Asistente", "Crear video", "Imagenes", "Imagen a Video", "Anime", "Historias", "Comunidad", "Actividades", "Editor", "Voces"] as const;
+
+type LaunchMode = "video" | "image" | "story";
+const LAUNCH_MODES: readonly LaunchMode[] = ["video", "image", "story"];
+const styleImg = (file: string) => `${base}gallery/styles/${file}.jpg`;
+const EXAMPLES: readonly { file: string; mode: LaunchMode; key: Key }[] = [
+  { file: "cyberpunk", mode: "video", key: "ex.1" },
+  { file: "ghibli", mode: "image", key: "ex.2" },
+  { file: "shonen", mode: "video", key: "ex.3" },
+  { file: "noir", mode: "story", key: "ex.4" },
+  { file: "cinematico", mode: "video", key: "ex.5" },
+  { file: "mecha", mode: "image", key: "ex.6" },
+  { file: "romance", mode: "story", key: "ex.7" },
+  { file: "documental", mode: "video", key: "ex.8" },
+];
+const WALL_A = ["cinematico", "anime", "cyberpunk", "ghibli", "noir"].map(styleImg);
+const WALL_B = ["mecha", "shonen", "romance", "acuarela", "documental"].map(styleImg);
+const TOOL_THUMBS: Record<string, string> = {
+  Asistente: `${base}gallery/hero.jpg`, "Crear video": styleImg("cinematico"), Imagenes: styleImg("acuarela"),
+  "Imagen a Video": `${base}gallery/mesa.jpg`, Anime: styleImg("shonen"), Historias: styleImg("ghibli"),
+  Comunidad: styleImg("romance"), Actividades: `${base}gallery/neon.jpg`, Editor: styleImg("documental"), Voces: styleImg("noir"),
+};
+const TOOL_BADGE: Record<string, "new" | "popular"> = { Editor: "new", Voces: "new", Comunidad: "new", Imagenes: "popular", Historias: "popular" };
+const SHEET: readonly { id: Screen; label: Key }[] = [
+  { id: "Crear video", label: "launch.video" }, { id: "Imagenes", label: "launch.image" }, { id: "Historias", label: "launch.story" },
+  { id: "Anime", label: "nav.Anime" }, { id: "Editor", label: "nav.Editor" }, { id: "Voces", label: "nav.Voces" },
+];
 
 const GREETING = "__greeting__";
 
@@ -145,7 +171,37 @@ export default function App() {
   const [editorInbox, setEditorInbox] = useState<InboxItem[]>([]);
   const sendToEditor = (item: InboxItem) => { setEditorInbox((l) => [...l, item]); go("Editor"); };
 
-  const go = (target: Screen) => { setNotice(""); setScreen(target); };
+  const go = (target: Screen) => { setNotice(""); setSheetOpen(false); setScreen(target); };
+  const [launchMode, setLaunchMode] = useState<LaunchMode>("video");
+  const [launchText, setLaunchText] = useState("");
+  const [launchHint, setLaunchHint] = useState(false);
+  const [storyIdea, setStoryIdea] = useState<{ key: number; text: string } | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const launchRef = useRef<HTMLTextAreaElement>(null);
+  const launch = () => {
+    const text = launchText.trim();
+    if (!text) { setLaunchHint(true); launchRef.current?.focus(); return; }
+    setLaunchHint(false);
+    if (launchMode === "video") { setPrompt(text); go("Crear video"); }
+    else if (launchMode === "image") { setImagePreset({ key: Date.now(), prompt: text, style: null, aspect: "1:1", sketch: null }); go("Imagenes"); }
+    else { setStoryIdea({ key: Date.now(), text }); go("Historias"); }
+  };
+  const surprise = () => {
+    const pool = EXAMPLES.filter((e) => e.mode === launchMode && t(e.key) !== launchText);
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick) { setLaunchText(t(pick.key)); setLaunchHint(false); }
+  };
+  const pickExample = (e: (typeof EXAMPLES)[number]) => {
+    setLaunchMode(e.mode); setLaunchText(t(e.key)); setLaunchHint(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    launchRef.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") setSheetOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sheetOpen]);
   const [chat, setChat] = useState<ChatMsg[]>([
     { role: "assistant", content: GREETING },
   ]);
@@ -571,16 +627,51 @@ export default function App() {
         <section className="view">
           {screen === "Inicio" ? (
             <div className="home">
-              <div className="hero">
-                <img className="hero-img" src={COVERS[3]} alt="" />
-                <div className="hero-copy">
-                  <h1>{t("home.title")}</h1>
-                  <p>{t("home.text")}</p>
-                  <div className="hero-actions">
-                    <button className="btn lg" onClick={() => setScreen("Crear video")}>{t("home.create")}</button>
-                    <button className="btn-quiet lg" onClick={() => setScreen("Asistente")}>{t("home.talk")}</button>
-                  </div>
+              <div className="launch">
+                <div className="launch-wall" aria-hidden>
+                  {[WALL_A, WALL_B].map((row, r) => (
+                    <div key={r} className={`wall-row r${r}`}>
+                      {[...row, ...row].map((src, i) => <img key={i} src={src} alt="" loading={i < 5 ? "eager" : "lazy"} />)}
+                    </div>
+                  ))}
                 </div>
+                <div className="launch-copy">
+                  <h1>{t("home.title")}</h1>
+                  <form className="launch-bar" onSubmit={(e) => { e.preventDefault(); launch(); }}>
+                    <label htmlFor="launch-text" className="launch-label">{t("launch.label")}</label>
+                    <div className="launch-tabs" role="tablist" aria-label={t("launch.label")}>
+                      {LAUNCH_MODES.map((m) => (
+                        <button key={m} type="button" role="tab" aria-selected={launchMode === m}
+                          className={launchMode === m ? "on" : ""} onClick={() => { setLaunchMode(m); launchRef.current?.focus(); }}>
+                          {t(`launch.${m}` as Key)}
+                        </button>
+                      ))}
+                    </div>
+                    <textarea id="launch-text" ref={launchRef} rows={2} value={launchText}
+                      placeholder={t(`launch.ph.${launchMode}` as Key)}
+                      onChange={(e) => { setLaunchText(e.target.value); if (launchHint) setLaunchHint(false); }}
+                      onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); launch(); } }} />
+                    <div className="launch-actions">
+                      <button type="button" className="ghost sm" onClick={surprise}><Shuffle size={15} aria-hidden />{t("launch.surprise")}</button>
+                      <button type="submit" className="btn">{t("launch.go")}<ArrowRight size={17} aria-hidden /></button>
+                    </div>
+                    {launchHint ? <p className="launch-hint" role="status">{t("launch.empty")}</p> : null}
+                  </form>
+                </div>
+              </div>
+              <div className="explore-head">
+                <h2>{t("home.explore")}</h2>
+                <p className="muted">{t("home.exploreSub")}</p>
+              </div>
+              <div className="explore">
+                {EXAMPLES.map((e) => (
+                  <button key={e.key} className="example" onClick={() => pickExample(e)}>
+                    <img src={styleImg(e.file)} alt="" loading="lazy" />
+                    <span className="example-mode">{t(`launch.${e.mode}` as Key)}</span>
+                    <span className="example-text">{t(e.key)}</span>
+                    <span className="example-use">{t("launch.use")}</span>
+                  </button>
+                ))}
               </div>
               <button className="earn-banner card" onClick={() => go("Actividades")}>
                 <Gift size={22} aria-hidden />
@@ -593,7 +684,11 @@ export default function App() {
                   const I = ICONS[target];
                   return (
                     <button key={target} className="tool-card" onClick={() => go(target as Screen)}>
-                      <span className="tool-ico">{I ? <I size={20} strokeWidth={1.7} aria-hidden /> : null}</span>
+                      <span className="tool-thumb">
+                        <img src={TOOL_THUMBS[target]} alt="" loading="lazy" />
+                        {TOOL_BADGE[target] ? <em className={`badge ${TOOL_BADGE[target]}`}>{t(TOOL_BADGE[target] === "new" ? "badge.new" : "badge.popular")}</em> : null}
+                        <span className="tool-ico">{I ? <I size={18} strokeWidth={1.8} aria-hidden /> : null}</span>
+                      </span>
                       <strong>{t(`nav.${target}` as Key)}</strong>
                       <small>{t(`tool.${target}` as Key)}</small>
                     </button>
@@ -838,6 +933,7 @@ export default function App() {
               credits={profile ? profile.credits : null}
               onLogin={() => setScreen("Entrar")}
               onProfile={setProfile}
+              initialIdea={storyIdea}
             />
           ) : null}
 
@@ -1002,13 +1098,40 @@ export default function App() {
           </div>
         </div>
       ) : null}
+      {sheetOpen ? (
+        <div className="sheet-back" onClick={() => setSheetOpen(false)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-head">
+              <h2 id="sheet-title">{t("sheet.title")}</h2>
+              <button className="sheet-close" aria-label="Cerrar" onClick={() => setSheetOpen(false)}><X size={20} aria-hidden /></button>
+            </div>
+            <div className="sheet-grid">
+              {SHEET.map(({ id, label }) => {
+                const I = ICONS[id];
+                return (
+                  <button key={id} onClick={() => go(id)}>
+                    <img src={TOOL_THUMBS[id]} alt="" />
+                    <span>{I ? <I size={18} strokeWidth={1.8} aria-hidden /> : null}{t(label)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
       <nav className="mobile">
-        {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["Crear video","mnav.Crear video"],["Imagenes","mnav.Imagenes"],["Historias","mnav.Historias"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>(
-          <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>
-            {(() => { const I = ICONS[id]; return I ? <I size={20} strokeWidth={1.8} aria-hidden /> : null; })()}
-            <span>{t(label)}</span>
-          </button>
-        ))}
+        {([["Inicio","nav.Inicio"],["Asistente","mnav.Asistente"],["+","mnav.Crear"],["Comunidad","nav.Comunidad"],["Cuenta","nav.Cuenta"]] as const).map(([id,label])=>
+          id === "+" ? (
+            <button key={id} className="create-fab" aria-haspopup="dialog" aria-expanded={sheetOpen} onClick={()=>setSheetOpen((o)=>!o)}>
+              <span className="fab"><Plus size={26} strokeWidth={2.4} aria-hidden /></span>
+              <span>{t(label)}</span>
+            </button>
+          ) : (
+            <button key={id} className={screen===id?"on":""} onClick={()=>go(id)}>
+              {(() => { const I = ICONS[id]; return I ? <I size={20} strokeWidth={1.8} aria-hidden /> : null; })()}
+              <span>{t(label)}</span>
+            </button>
+          ))}
       </nav>
     </div>
   );
