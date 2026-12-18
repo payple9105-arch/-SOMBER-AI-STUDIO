@@ -15,6 +15,7 @@ import Activities from "./community/Activities";
 import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
 import VoiceMusic from "./editor/VoiceMusic";
 import { apiPost, ApiError } from "./lib/generate";
+import { listProjects, type CloudProject } from "./lib/projects";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
@@ -177,6 +178,8 @@ export default function App() {
   const [launchHint, setLaunchHint] = useState(false);
   const [storyIdea, setStoryIdea] = useState<{ key: number; text: string } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [cloudProjects, setCloudProjects] = useState<CloudProject[] | null>(null);
+  const [openEdit, setOpenEdit] = useState<{ key: number; id: string } | null>(null);
   const launchRef = useRef<HTMLTextAreaElement>(null);
   const launch = () => {
     const text = launchText.trim();
@@ -196,6 +199,12 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
     launchRef.current?.focus({ preventScroll: true });
   };
+  useEffect(() => {
+    if (screen !== "Proyectos" || !sessionEmail) return;
+    let live = true;
+    listProjects().then((l) => { if (live) setCloudProjects(l); }).catch(() => { if (live) setCloudProjects([]); });
+    return () => { live = false; };
+  }, [screen, sessionEmail]);
   useEffect(() => {
     if (!sheetOpen) return;
     const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") setSheetOpen(false); };
@@ -881,6 +890,7 @@ export default function App() {
               onProfile={setProfile}
               inbox={editorInbox}
               onInboxDone={() => setEditorInbox([])}
+              openRequest={openEdit}
               generated={jobs.filter((j) => j.video_url).map((j) => ({ url: j.video_url as string, name: j.prompt.slice(0, 30) }))}
             />
           ) : null}
@@ -952,6 +962,22 @@ export default function App() {
                 <h1>{t("nav.Proyectos")}</h1>
                 <button className="btn" onClick={() => setScreen("Crear video")}>{t("projects.new")}</button>
               </div>
+              {sessionEmail ? (
+                <>
+                  <h2>{t("projects.edits")}</h2>
+                  {cloudProjects === null ? <p className="muted">{t("img.working")}</p> : cloudProjects.length === 0 ? <p className="muted">{t("ed.noProjects")}</p> : (
+                    <div className="grid4">
+                      {cloudProjects.map((p) => (
+                        <button key={p.id} className="card project project-btn" onClick={() => { setOpenEdit({ key: Date.now(), id: p.id }); go("Editor"); }}>
+                          {p.cover ? <img src={p.cover} alt="" /> : <div className="thumb" />}
+                          <div><strong>{p.name}</strong><small>{new Date(p.updated_at).toLocaleDateString(lang)}</small></div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <h2>{t("projects.generated")}</h2>
+                </>
+              ) : null}
               <div className="grid4">
                 {(jobs.length ? jobs.map((j)=>({id:j.id,title:j.prompt.slice(0,32),sub:j.status,src:j.video_url||""})) : [
                   {id:"1",title:t("projects.t1"),sub:t("projects.template"),src:COVERS[0]},

@@ -1014,7 +1014,7 @@ async def billing_webhook(http_request: Request):
 
 
 # --- Borrar la cuenta (derecho de supresión, RGPD) ------------------------
-USER_BUCKETS = ("characters", "community", "uploads")
+USER_BUCKETS = ("characters", "community", "uploads", "media")
 
 
 async def _delete_user_files(client: httpx.AsyncClient, user_id: str) -> None:
