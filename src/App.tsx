@@ -22,6 +22,7 @@ import { apiPost, ApiError, finishJob, pollFal, resumeQueue } from "./lib/genera
 import { addTask, MAX_RUNNING, patchTask, runningCount } from "./lib/queue";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
+import { LandingSections, LoopVideo, SHOW_REEL, ShowcaseGallery, type ShowMode } from "./showcase/Showcase";
 import type { Key } from "./i18n/es";
 
 type ApiResult = { estado?: string; mensaje?: string; request_id?: string; video_url?: string | null; image_url?: string | null };
@@ -215,8 +216,8 @@ export default function App() {
     const pick = pool[Math.floor(Math.random() * pool.length)];
     if (pick) { setLaunchText(t(pick.key)); setLaunchHint(false); }
   };
-  const pickExample = (e: (typeof EXAMPLES)[number]) => {
-    setLaunchMode(e.mode); setLaunchText(t(e.key)); setLaunchHint(false);
+  const pickIdea = (text: string, mode: ShowMode) => {
+    setLaunchMode(mode); setLaunchText(text); setLaunchHint(false);
     window.scrollTo({ top: 0, behavior: "smooth" });
     launchRef.current?.focus({ preventScroll: true });
   };
@@ -651,16 +652,19 @@ export default function App() {
         <section className="view">
           {screen === "Inicio" ? (
             <div className="home">
-              <div className="launch">
-                <div className="launch-wall" aria-hidden>
-                  {[WALL_A, WALL_B].map((row, r) => (
-                    <div key={r} className={`wall-row r${r}`}>
-                      {[...row, ...row].map((src, i) => <img key={i} src={src} alt="" loading={i < 5 ? "eager" : "lazy"} />)}
-                    </div>
-                  ))}
-                </div>
+              <div className={sessionEmail ? "launch" : "launch reel"}>
+                {sessionEmail ? (
+                  <div className="launch-wall" aria-hidden>
+                    {[WALL_A, WALL_B].map((row, r) => (
+                      <div key={r} className={`wall-row r${r}`}>
+                        {[...row, ...row].map((src, i) => <img key={i} src={src} alt="" loading={i < 5 ? "eager" : "lazy"} />)}
+                      </div>
+                    ))}
+                  </div>
+                ) : <LoopVideo src={SHOW_REEL.src} poster={SHOW_REEL.poster} className="launch-reel" eager />}
                 <div className="launch-copy">
                   <h1>{t("home.title")}</h1>
+                  {sessionEmail ? null : <p className="launch-sub">{t("show.heroSub")}</p>}
                   <form className="launch-bar" onSubmit={(e) => { e.preventDefault(); launch(); }}>
                     <label htmlFor="launch-text" className="launch-label">{t("launch.label")}</label>
                     <div className="launch-tabs" role="tablist" aria-label={t("launch.label")}>
@@ -681,22 +685,20 @@ export default function App() {
                     </div>
                     {launchHint ? <p className="launch-hint" role="status">{t("launch.empty")}</p> : null}
                   </form>
+                  {sessionEmail ? null : (
+                    <div className="launch-join">
+                      <button type="button" className="btn" onClick={() => { setNotice(""); setModeAuth("register"); setScreen("Entrar"); }}>{t("show.cta")}</button>
+                      <span>{t("show.ctaNote", { n: 20 })}</span>
+                      <button type="button" className="link" onClick={() => { setNotice(""); setModeAuth("login"); setScreen("Entrar"); }}>{t("show.haveAccount")}</button>
+                    </div>
+                  )}
                 </div>
               </div>
               <div className="explore-head">
                 <h2>{t("home.explore")}</h2>
                 <p className="muted">{t("home.exploreSub")}</p>
               </div>
-              <div className="explore">
-                {EXAMPLES.map((e) => (
-                  <button key={e.key} className="example" onClick={() => pickExample(e)}>
-                    <img src={styleImg(e.file)} alt="" loading="lazy" />
-                    <span className="example-mode">{t(`launch.${e.mode}` as Key)}</span>
-                    <span className="example-text">{t(e.key)}</span>
-                    <span className="example-use">{t("launch.use")}</span>
-                  </button>
-                ))}
-              </div>
+              <ShowcaseGallery onUse={pickIdea} />
               <button className="earn-banner card" onClick={() => go("Actividades")}>
                 <Gift size={22} aria-hidden />
                 <span><strong>{t("home.earnTitle")}</strong><small>{t("home.earnText")}</small></span>
@@ -732,6 +734,11 @@ export default function App() {
                   </div>
                 </>
               ) : null}
+              {sessionEmail ? null : (
+                <LandingSections
+                  onRegister={() => { setNotice(""); setModeAuth("register"); setScreen("Entrar"); }}
+                  onPlans={() => go("Planes")} onLegal={openLegal} onSupport={() => go("Soporte")} />
+              )}
             </div>
           ) : null}
 
