@@ -1,6 +1,9 @@
 // Motor del editor: dibuja la línea de tiempo en un <canvas>, mezcla el audio
 // (vídeos, música y locuciones) y graba el resultado con MediaRecorder.
-import { FADE, SIZE, clipAt, clipLength, clipStart, filterCss, totalLength, wrapLines, type AudioItem, type Clip, type Project, type TextItem } from "./model";
+import { FADE, SIZE, activeWord, clipAt, clipLength, clipStart, easeOut, filterCss, totalLength, wrapLines, type AudioItem, type Clip, type Project, type TextItem } from "./model";
+
+/** Cómo se pinta un clip en este fotograma (movimiento + transición). */
+type Look = { alpha?: number; scale?: number; dx?: number; reveal?: number; blur?: number; motion?: number };
 
 type ClipMedia = { video?: HTMLVideoElement; img?: HTMLImageElement; gain?: GainNode };
 type AudioMedia = { el: HTMLAudioElement; gain?: GainNode };
@@ -91,32 +94,93 @@ export class EditorEngine {
     return g;
   }
 
-  private drawSource(c: Clip, m: ClipMedia, alpha: number) {
+  private drawSource(c: Clip, m: ClipMedia, look: Look = {}) {
     const { width: W, height: H } = this.canvas;
     const src = m.video && m.video.readyState >= 2 ? m.video : m.img?.complete && m.img.naturalWidth ? m.img : null;
     if (!src) return;
     const sw = src instanceof HTMLVideoElement ? src.videoWidth : src.naturalWidth;
     const sh = src instanceof HTMLVideoElement ? src.videoHeight : src.naturalHeight;
+    if (!sw || !sh) return;
     const k = c.fit === "cover" ? Math.max(W / sw, H / sh) : Math.min(W / sw, H / sh);
     const w = sw * k, h = sh * k;
+    // Movimiento de cámara (zoom lento / paneo) a lo largo del clip.
+    const prog = Math.max(0, Math.min(1, look.motion ?? 0));
+    let ms = 1, mdx = 0;
+    switch (c.motion) {
+      case "zoomIn": ms = 1 + 0.14 * prog; break;
+      case "zoomOut": ms = 1.14 - 0.14 * prog; break;
+      case "panLeft": ms = 1.15; mdx = W * 0.06 * (1 - 2 * prog); break;
+      case "panRight": ms = 1.15; mdx = -W * 0.06 * (1 - 2 * prog); break;
+      default: break;
+    }
+    const scale = ms * (look.scale ?? 1);
     this.ctx.save();
-    this.ctx.globalAlpha = alpha;
-    this.ctx.filter = filterCss(c.filters) || "none";
-    this.ctx.drawImage(src, (W - w) / 2, (H - h) / 2, w, h);
+    if (look.reveal !== undefined && look.reveal < 1) {
+      this.ctx.beginPath(); this.ctx.rect(0, 0, W * Math.max(0, look.reveal), H); this.ctx.clip();
+    }
+    this.ctx.globalAlpha = Math.max(0, Math.min(1, look.alpha ?? 1));
+    const blur = look.blur ? ` blur(${look.blur.toFixed(1)}px)` : "";
+    this.ctx.filter = `${filterCss(c.filters)}${blur}`.trim() || "none";
+    this.ctx.translate(W / 2 + (look.dx ?? 0), H / 2);
+    this.ctx.scale(scale, scale);
+    this.ctx.drawImage(src, -w / 2 + mdx / scale, -h / 2, w, h);
     this.ctx.restore();
   }
 
-  private drawText(x: TextItem) {
+  private drawText(x: TextItem, t: number) {
     const { width: W, height: H } = this.canvas;
     const base = Math.min(W, H);
-    const size = Math.round(base * (x.size === "l" ? 0.075 : x.size === "m" ? 0.052 : 0.038));
+    const tiktok = x.style === "tiktok";
+    const size = Math.round(base * (x.size === "l" ? 0.075 : x.size === "m" ? (tiktok ? 0.07 : 0.052) : (tiktok ? 0.058 : 0.038)));
+    const local = t - x.start, dur = x.end - x.start;
+    let alpha = 1, dy = 0, sc = 1, text = tiktok ? x.text.toUpperCase() : x.text;
+    switch (x.anim) {
+      case "pop": { const q = Math.min(1, local / 0.22); sc = 0.55 + 0.45 * easeOut(q) + Math.sin(q * Math.PI) * 0.08; alpha = Math.min(1, local / 0.12); break; }
+      case "fade": alpha = Math.min(1, local / 0.4, (x.end - t) / 0.3); break;
+      case "slideUp": { const q = easeOut(local / 0.4); dy = (1 - q) * size * 1.6; alpha = q; break; }
+      case "typewriter": { const n = Math.ceil(text.length * Math.min(1, local / Math.max(0.3, Math.min(1.4, dur * 0.6)))); text = text.slice(0, n); break; }
+      case "bounce": dy = -Math.abs(Math.sin(local * 9)) * size * 0.35 * Math.exp(-local * 3.5); break;
+      default: break;
+    }
+    if (!text) return;
     this.ctx.save();
-    this.ctx.font = `700 ${size}px Figtree, system-ui, sans-serif`;
+    this.ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    this.ctx.font = `${tiktok ? 900 : 700} ${size}px Figtree, system-ui, sans-serif`;
     this.ctx.textAlign = "center"; this.ctx.textBaseline = "middle";
-    const lines = wrapLines(this.ctx, x.text, W * 0.86);
-    const lh = size * 1.25;
+    const lines = wrapLines(this.ctx, text, W * 0.86);
+    const lh = size * (tiktok ? 1.15 : 1.25);
     const block = lines.length * lh;
-    const y0 = x.pos === "top" ? H * 0.1 + lh / 2 : x.pos === "center" ? H / 2 - block / 2 + lh / 2 : H * 0.88 - block + lh / 2;
+    const y0 = (x.pos === "top" ? H * 0.1 + lh / 2 : x.pos === "center" ? H / 2 - block / 2 + lh / 2 : H * 0.88 - block + lh / 2) + dy;
+    if (sc !== 1) {
+      const cy = y0 + block / 2 - lh / 2;
+      this.ctx.translate(W / 2, cy); this.ctx.scale(sc, sc); this.ctx.translate(-W / 2, -cy);
+    }
+    this.ctx.lineJoin = "round";
+    if (tiktok) {
+      // Subtítulo estilo TikTok: palabra a palabra, la que suena resaltada.
+      const on = activeWord(x.text.split(/\s+/).filter(Boolean), x.start, x.end, t);
+      const hi = x.color && x.color.toLowerCase() !== "#ffffff" ? x.color : "#ffe14d";
+      const space = this.ctx.measureText(" ").width;
+      let wi = 0;
+      this.ctx.textAlign = "left";
+      lines.forEach((l, li) => {
+        const lw = l.split(" ").filter(Boolean);
+        const total = lw.reduce((n, w) => n + this.ctx.measureText(w).width, 0) + space * (lw.length - 1);
+        let cx = W / 2 - total / 2;
+        const y = y0 + li * lh;
+        for (const w of lw) {
+          const ww = this.ctx.measureText(w).width;
+          this.ctx.lineWidth = Math.max(4, size * 0.2);
+          this.ctx.strokeStyle = "#000";
+          this.ctx.strokeText(w, cx, y);
+          this.ctx.fillStyle = wi === on ? hi : "#ffffff";
+          this.ctx.fillText(w, cx, y);
+          cx += ww + space; wi++;
+        }
+      });
+      this.ctx.restore();
+      return;
+    }
     lines.forEach((l, i) => {
       const y = y0 + i * lh;
       if (x.style === "box") {
@@ -126,7 +190,6 @@ export class EditorEngine {
       } else if (x.style === "outline") {
         this.ctx.lineWidth = Math.max(3, size * 0.14);
         this.ctx.strokeStyle = "rgba(0,0,0,.85)";
-        this.ctx.lineJoin = "round";
         this.ctx.strokeText(l, W / 2, y);
       }
       this.ctx.fillStyle = x.color || "#ffffff";
@@ -148,17 +211,30 @@ export class EditorEngine {
         const want = c.in + (t - hit.start) * c.speed;
         if (Math.abs(m.video.currentTime - want) > 0.05) m.video.currentTime = want;
       }
-      this.drawSource(c, m, 1);
       const len = clipLength(c);
       const next = p.clips[hit.index + 1];
       const left = hit.start + len - t;
-      if (next && next.transition === "fade" && left < FADE) {
+      const tr = next && next.transition && next.transition !== "none" && left < FADE ? next.transition : "none";
+      const q = tr === "none" ? 0 : easeOut(1 - left / FADE);
+      const motion = (t - hit.start) / len;
+      const out: Look = { motion };
+      const inc: Look = { motion: 0 };
+      switch (tr) {
+        case "fade": inc.alpha = q; break;
+        case "slide": out.dx = -W * q; inc.dx = W * (1 - q); break;
+        case "zoom": out.scale = 1 + 0.25 * q; out.alpha = 1 - q; inc.scale = 1.3 - 0.3 * q; inc.alpha = q; break;
+        case "wipe": inc.reveal = q; break;
+        case "blur": out.blur = 14 * q; inc.blur = 14 * (1 - q); inc.alpha = q; break;
+        default: break;
+      }
+      this.drawSource(c, m, out);
+      if (tr !== "none" && next) {
         const nm = this.media(next);
         if (nm.video && Math.abs(nm.video.currentTime - next.in) > 0.2 && nm.video.paused) nm.video.currentTime = next.in;
-        this.drawSource(next, nm, 1 - left / FADE);
+        this.drawSource(next, nm, inc);
       }
     }
-    for (const x of p.texts) if (t >= x.start && t < x.end && x.text.trim()) this.drawText(x);
+    for (const x of p.texts) if (t >= x.start && t < x.end && x.text.trim()) this.drawText(x, t);
     return hit?.index ?? -1;
   }
 

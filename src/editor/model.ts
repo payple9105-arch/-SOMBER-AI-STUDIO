@@ -1,6 +1,15 @@
 // Modelo del proyecto del editor (línea de tiempo al estilo CapCut).
 export type Aspect = "9:16" | "16:9" | "1:1";
 
+export const TRANSITIONS = ["none", "fade", "slide", "zoom", "wipe", "blur"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
+export const MOTIONS = ["none", "zoomIn", "zoomOut", "panLeft", "panRight"] as const;
+export type Motion = (typeof MOTIONS)[number];
+export const TEXT_ANIMS = ["none", "pop", "fade", "slideUp", "typewriter", "bounce"] as const;
+export type TextAnim = (typeof TEXT_ANIMS)[number];
+export const TEXT_STYLES = ["outline", "box", "plain", "tiktok"] as const;
+export type TextStyle = (typeof TEXT_STYLES)[number];
+
 export type Filters = { brightness: number; contrast: number; saturation: number; preset: string };
 
 export type Clip = {
@@ -14,8 +23,9 @@ export type Clip = {
   imageDuration: number; // duración en pantalla de una imagen (s)
   speed: number;
   filters: Filters;
-  transition: "none" | "fade";
+  transition: Transition;
   fit: "cover" | "contain";
+  motion?: Motion; // movimiento de cámara (zoom lento / paneo)
   volume: number; // 0..1, audio original del vídeo
 };
 
@@ -26,9 +36,10 @@ export type TextItem = {
   end: number;
   pos: "top" | "center" | "bottom";
   size: "s" | "m" | "l";
-  style: "box" | "outline" | "plain";
+  style: TextStyle;
   color: string;
   caption: boolean;
+  anim?: TextAnim;
 };
 
 export type AudioItem = {
@@ -118,7 +129,77 @@ export function newClip(kind: Clip["kind"], src: string, name: string, srcDurati
   return {
     id: uid(), kind, src, name, srcDuration, in: 0, out: kind === "video" ? srcDuration : 0, imageDuration: 3,
     speed: 1, filters: { brightness: 100, contrast: 100, saturation: 100, preset: "" }, transition: "fade",
-    fit: "cover", volume: 1,
+    fit: "cover", volume: 1, motion: kind === "image" ? "zoomIn" : "none",
+  };
+}
+
+/** Parte un subtítulo en trozos de pocas palabras, repartiendo el tiempo según lo largo de cada trozo. */
+export function chunkCaption(x: TextItem, maxWords = 3): TextItem[] {
+  const words = x.text.trim().split(/\s+/).filter(Boolean);
+  if (words.length <= maxWords) return [x];
+  const groups: string[][] = [];
+  for (let i = 0; i < words.length; i += maxWords) groups.push(words.slice(i, i + maxWords));
+  // Evita un último trozo de una sola palabra.
+  if (groups.length > 1 && groups[groups.length - 1].length === 1 && maxWords > 1) groups[groups.length - 2].push(...groups.pop()!);
+  const weight = (g: string[]) => g.join(" ").length + 2;
+  const totalW = groups.reduce((n, g) => n + weight(g), 0);
+  const dur = x.end - x.start;
+  let at = x.start;
+  return groups.map((g, i) => {
+    const len = i === groups.length - 1 ? x.end - at : (dur * weight(g)) / totalW;
+    const piece = { ...x, id: i === 0 ? x.id : uid(), text: g.join(" "), start: at, end: at + len };
+    at += len;
+    return piece;
+  });
+}
+
+/** Palabra que se está diciendo en el instante t (reparto por longitud de palabra). */
+export function activeWord(words: string[], start: number, end: number, t: number): number {
+  const weights = words.map((w) => w.length + 2);
+  const total = weights.reduce((a, b) => a + b, 0);
+  let acc = start;
+  for (let i = 0; i < words.length; i++) {
+    acc += ((end - start) * weights[i]) / total;
+    if (t < acc) return i;
+  }
+  return words.length - 1;
+}
+
+/** Suavizado (entra rápido, frena al final). */
+export const easeOut = (x: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3);
+
+// Plantillas de un toque: cambian el estilo de todo el proyecto.
+export type TemplateId = "viral" | "cine" | "vlog" | "memories" | "noir" | "energy";
+export type Template = {
+  id: TemplateId; aspect?: Aspect; transition: Transition; motion: Motion; preset: string;
+  imageDuration?: number; captionStyle: TextStyle; captionColor: string; textAnim: TextAnim; musicFade: boolean;
+};
+export const TEMPLATES: readonly Template[] = [
+  { id: "viral", aspect: "9:16", transition: "zoom", motion: "zoomIn", preset: "", imageDuration: 2, captionStyle: "tiktok", captionColor: "#ffffff", textAnim: "pop", musicFade: true },
+  { id: "cine", aspect: "16:9", transition: "fade", motion: "panRight", preset: "Frío", imageDuration: 4, captionStyle: "plain", captionColor: "#ffffff", textAnim: "fade", musicFade: true },
+  { id: "vlog", transition: "slide", motion: "zoomIn", preset: "Cálido", imageDuration: 3, captionStyle: "box", captionColor: "#ffffff", textAnim: "slideUp", musicFade: true },
+  { id: "memories", transition: "blur", motion: "zoomOut", preset: "Vintage", imageDuration: 3.5, captionStyle: "outline", captionColor: "#ffe14d", textAnim: "typewriter", musicFade: true },
+  { id: "noir", transition: "fade", motion: "zoomIn", preset: "B/N", imageDuration: 3, captionStyle: "outline", captionColor: "#ffffff", textAnim: "fade", musicFade: true },
+  { id: "energy", aspect: "9:16", transition: "wipe", motion: "panLeft", preset: "Neon", imageDuration: 1.5, captionStyle: "tiktok", captionColor: "#ffe14d", textAnim: "bounce", musicFade: false },
+];
+
+export function applyTemplate(p: Project, tpl: Template): Project {
+  return {
+    ...p,
+    aspect: tpl.aspect ?? p.aspect,
+    clips: p.clips.map((c, i) => ({
+      ...c,
+      transition: i === 0 ? "none" : tpl.transition,
+      motion: c.kind === "image" ? tpl.motion : "none",
+      imageDuration: c.kind === "image" && tpl.imageDuration ? tpl.imageDuration : c.imageDuration,
+      filters: { ...c.filters, preset: tpl.preset },
+    })),
+    texts: p.texts.flatMap((x) => {
+      if (!x.caption) return [{ ...x, anim: tpl.textAnim }];
+      const styled = { ...x, style: tpl.captionStyle, color: tpl.captionColor, anim: tpl.textAnim, size: tpl.captionStyle === "tiktok" ? "m" as const : x.size, pos: tpl.captionStyle === "tiktok" ? "center" as const : "bottom" as const };
+      return tpl.captionStyle === "tiktok" ? chunkCaption(styled) : [styled];
+    }),
+    audios: p.audios.map((a) => (a.kind === "voice" ? a : { ...a, fade: tpl.musicFade })),
   };
 }
 

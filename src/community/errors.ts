@@ -12,6 +12,9 @@ const KNOWN: [RegExp, Key][] = [
   [/No autenticado/i, "err.login"],
   [/no encontrad/i, "act.err.notFound"],
   [/Imagen no válida|https/i, "act.err.badImage"],
+  [/projects_limit/i, "ed.err.limit"],
+  [/exceeded the maximum allowed size|Payload too large|413/i, "ed.err.tooBig"],
+  [/mime type .* is not supported/i, "ed.badFile"],
   [/violates check constraint|value too long/i, "act.err.invalid"],
 ];
 

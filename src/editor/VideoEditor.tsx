@@ -1,12 +1,14 @@
 // Editor de vídeo con línea de tiempo (al estilo CapCut): clips, textos, música,
 // locución, subtítulos automáticos, filtros, velocidad, dividir, reencuadre y exportar.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Captions, Download, Film, Image as ImageIcon, Mic, Music, Pause, Play, Plus, Scissors, Trash2, Type, Upload, ArrowLeft, ArrowRight } from "lucide-react";
+import { Captions, CloudUpload, Download, Film, FilePlus, FolderOpen, Image as ImageIcon, LayoutTemplate, Mic, Music, Pause, Play, Plus, Scissors, Sparkles, Trash2, Type, Upload, ArrowLeft, ArrowRight } from "lucide-react";
 import { EditorEngine } from "./engine";
 import {
-  FILTER_PRESETS, SIZE, clipLength, clipStart, extractAudio, newClip, splitAt, totalLength, uid,
-  type AudioItem, type Aspect, type Clip, type Project, type TextItem,
+  FILTER_PRESETS, MOTIONS, SIZE, TEMPLATES, TEXT_ANIMS, TEXT_STYLES, TRANSITIONS, applyTemplate, chunkCaption, clipLength, clipStart,
+  extractAudio, newClip, splitAt, totalLength, uid,
+  type AudioItem, type Aspect, type Clip, type Project, type Template, type TextItem,
 } from "./model";
+import { deleteProject, listProjects, openProject, saveProject, uploadLocalMedia, type CloudProject } from "../lib/projects";
 import { paidGenerate } from "../lib/generate";
 import { supabase, type Profile } from "../lib/supabase";
 import { STORY_VOICES, LANG_CODES, LANGS, useI18n, voiceLang } from "../i18n";
@@ -23,10 +25,22 @@ type Props = {
   inbox: InboxItem[];
   onInboxDone: () => void;
   generated: { url: string; name: string }[];
+  openRequest?: { key: number; id: string } | null;
 };
 type Sel = { type: "clip" | "text" | "audio"; id: string } | null;
 
 const STORAGE = "somber-editor-project";
+const CLOUD = "somber-editor-cloud";
+const TPL_ART: Record<Template["id"], string> = {
+  viral: "linear-gradient(135deg,#ff4f8b,#8c7bff)", cine: "linear-gradient(135deg,#1d2b4a,#49d3e8)",
+  vlog: "linear-gradient(135deg,#ffb26b,#ff6b8a)", memories: "linear-gradient(135deg,#c9a46a,#6b4f3a)",
+  noir: "linear-gradient(135deg,#111,#8a8a8a)", energy: "linear-gradient(135deg,#00e0ff,#ffe14d)",
+};
+
+function loadCloud(): { id: string | null; name: string } {
+  try { const c = JSON.parse(localStorage.getItem(CLOUD) || "null"); if (c && typeof c.name === "string") return { id: c.id ?? null, name: c.name }; } catch { /* nada */ }
+  return { id: null, name: "" };
+}
 const EMPTY: Project = { aspect: "9:16", clips: [], texts: [], audios: [] };
 
 function loadProject(): Project {
@@ -58,7 +72,7 @@ async function uploadWav(blob: Blob): Promise<string> {
   return supabase.storage.from("uploads").getPublicUrl(path).data.publicUrl;
 }
 
-export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInboxDone, generated }: Props) {
+export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInboxDone, generated, openRequest }: Props) {
   const { t, lang } = useI18n();
   const err = (e: unknown) => communityError(t, e);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -70,7 +84,9 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState("");
   const [download, setDownload] = useState<{ url: string; name: string } | null>(null);
-  const [dialog, setDialog] = useState<"" | "voice" | "music">("");
+  const [dialog, setDialog] = useState<"" | "voice" | "music" | "projects">("");
+  const [cloud, setCloud] = useState(loadCloud);
+  const [projects, setProjects] = useState<CloudProject[] | null>(null);
   const [ttsText, setTtsText] = useState("");
   const [ttsVoice, setTtsVoice] = useState(STORY_VOICES[lang][0][0]);
   const [musicPrompt, setMusicPrompt] = useState("");
@@ -97,6 +113,7 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
     } catch { /* sin espacio */ }
   }, [project]);
   useEffect(() => () => { if (download) URL.revokeObjectURL(download.url); }, [download]);
+  useEffect(() => { try { localStorage.setItem(CLOUD, JSON.stringify(cloud)); } catch { /* nada */ } }, [cloud]);
 
   // Lo que llega desde otras pantallas (música, voces, vídeos generados…)
   useEffect(() => {
@@ -206,6 +223,66 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
     } catch (e) { setNotice(err(e)); } finally { setBusy(""); }
   }
 
+  function pickTemplate(tpl: Template) {
+    update((p) => applyTemplate(p, tpl));
+    setNotice(t("ed.tpl.applied", { name: t(`ed.tpl.${tpl.id}` as Key) }));
+  }
+
+  function tiktokCaptions() {
+    if (!project.texts.some((x) => x.caption)) { setNotice(t("ed.needCaptions")); return; }
+    update((p) => ({ ...p, texts: p.texts.flatMap((x) => (x.caption ? chunkCaption({ ...x, style: "tiktok", size: "m", pos: "center", anim: "pop" }) : [x])) }));
+    setNotice(t("ed.tiktokDone"));
+  }
+
+  async function saveCloud() {
+    if (!loggedIn) { onLogin(); return; }
+    if (!project.clips.length && !project.audios.length) return;
+    setBusy("save"); setNotice("");
+    try {
+      const ready = await uploadLocalMedia(project, (d, n) => { if (n) setNotice(t("ed.saving", { done: d, total: n })); });
+      setProject(ready);
+      const name = cloud.name.trim() || t("ed.untitled");
+      const id = await saveProject(cloud.id, name, ready);
+      setCloud({ id, name });
+      setProjects(null);
+      setNotice(t("ed.saved"));
+    } catch (e) { setNotice(err(e)); } finally { setBusy(""); }
+  }
+
+  async function showProjects() {
+    if (dialog === "projects") { setDialog(""); return; }
+    if (!loggedIn) { onLogin(); return; }
+    setDialog("projects");
+    try { setProjects(await listProjects()); } catch (e) { setNotice(err(e)); setProjects([]); }
+  }
+
+  async function openCloud(id: string) {
+    setBusy("open");
+    try {
+      const r = await openProject(id);
+      engineRef.current?.pause(); setPlaying(false);
+      setProject({ ...EMPTY, ...r.data }); setCloud({ id, name: r.name }); setSel(null); seek(0); setDialog(""); setNotice("");
+    } catch (e) { setNotice(err(e)); } finally { setBusy(""); }
+  }
+
+  async function removeCloud(p: CloudProject) {
+    if (!window.confirm(t("ed.confirmDelete", { name: p.name }))) return;
+    try {
+      await deleteProject(p.id);
+      setProjects((l) => (l || []).filter((x) => x.id !== p.id));
+      if (cloud.id === p.id) setCloud({ id: null, name: cloud.name });
+    } catch (e) { setNotice(err(e)); }
+  }
+
+  // Abrir un proyecto pedido desde «Mis proyectos».
+  useEffect(() => { if (openRequest && loggedIn) void openCloud(openRequest.id); }, [openRequest?.key, loggedIn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function newProject() {
+    if ((project.clips.length || project.texts.length || project.audios.length) && !window.confirm(t("ed.confirmNew"))) return;
+    engineRef.current?.pause(); setPlaying(false);
+    setProject(EMPTY); setCloud({ id: null, name: "" }); setSel(null); seek(0); setNotice("");
+  }
+
   async function doExport() {
     const e = engineRef.current; if (!e || !project.clips.length) return;
     setNotice(""); setDownload(null); setBusy("export"); setPlaying(true);
@@ -236,6 +313,10 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
           <p className="muted">{t("ed.sub")}</p>
         </div>
         <div className="ve-top-actions">
+          <input className="ve-name" value={cloud.name} maxLength={80} placeholder={t("ed.untitled")} aria-label={t("ed.projName")} onChange={(e) => setCloud((c) => ({ ...c, name: e.target.value }))} />
+          <button className="ghost sm" onClick={newProject} disabled={!!busy}><FilePlus size={14} aria-hidden /> {t("ed.newProject")}</button>
+          <button className="ghost sm" onClick={() => void showProjects()} aria-expanded={dialog === "projects"}><FolderOpen size={14} aria-hidden /> {t("ed.projects")}</button>
+          <button className="ghost sm" onClick={() => void saveCloud()} disabled={!!busy || (!project.clips.length && !project.audios.length)}><CloudUpload size={14} aria-hidden /> {busy === "save" ? t("img.working") : t("ed.save")}</button>
           <div className="chips" role="radiogroup" aria-label={t("common.format")}>
             {(["9:16", "16:9", "1:1"] as Aspect[]).map((a) => <button key={a} className={project.aspect === a ? "on" : ""} onClick={() => update((p) => ({ ...p, aspect: a }))}>{a}</button>)}
           </div>
@@ -247,10 +328,37 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
           {download ? <a className="btn" href={download.url} download={download.name}>{t("view.download", { name: download.name })}</a> : null}
         </div>
       </div>
-      {notice ? <p className="notice">{notice}</p> : null}
+      {notice ? <p className="notice" role="status">{notice}</p> : null}
+      {dialog === "projects" ? (
+        <div className="card ve-projects">
+          <p className="label">{t("ed.projects")}</p>
+          {projects === null ? <p className="muted small">{t("img.working")}</p> : projects.length === 0 ? <p className="muted small">{t("ed.noProjects")}</p> : (
+            <div className="ve-proj-list">
+              {projects.map((p) => (
+                <div key={p.id} className={`ve-proj${cloud.id === p.id ? " on" : ""}`}>
+                  <button className="ve-proj-open" onClick={() => void openCloud(p.id)} disabled={busy === "open"}>
+                    {p.cover ? <img src={p.cover} alt="" /> : <span className="ve-proj-ph"><Film size={18} aria-hidden /></span>}
+                    <span><strong>{p.name}</strong><small>{new Date(p.updated_at).toLocaleString(lang)}</small></span>
+                  </button>
+                  <button className="ghost sm" aria-label={`${t("common.delete")}: ${p.name}`} onClick={() => void removeCloud(p)}><Trash2 size={14} aria-hidden /></button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       <div className="ve-body">
         <aside className="ve-lib card">
+          <p className="label"><LayoutTemplate size={13} aria-hidden /> {t("ed.templates")}</p>
+          <div className="ve-tpls">
+            {TEMPLATES.map((tpl) => (
+              <button key={tpl.id} className="ve-tpl" style={{ background: TPL_ART[tpl.id] }} onClick={() => pickTemplate(tpl)} disabled={!project.clips.length && !project.texts.length}>
+                {t(`ed.tpl.${tpl.id}` as Key)}
+              </button>
+            ))}
+          </div>
+          <p className="muted small">{t("ed.tplHelp")}</p>
           <p className="label">{t("ed.media")}</p>
           <label className="btn-quiet sm upload-btn"><Upload size={14} aria-hidden /> {t("ed.import")}
             <input hidden type="file" accept="video/*,image/*,audio/*" multiple onChange={(e) => { void importFiles(Array.from(e.target.files || [])); e.target.value = ""; }} />
@@ -282,6 +390,7 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
               <button className="ghost sm" onClick={split} disabled={!project.clips.length}><Scissors size={14} aria-hidden /> {t("ed.split")}</button>
               <button className="ghost sm" onClick={() => addText()}><Type size={14} aria-hidden /> {t("ed.text")}</button>
               <button className="ghost sm" onClick={() => void autoCaptions()} disabled={!!busy}><Captions size={14} aria-hidden /> {busy === "captions" ? t("img.working") : t("ed.captions")}</button>
+              <button className="ghost sm" onClick={tiktokCaptions} disabled={!!busy}><Sparkles size={14} aria-hidden /> {t("ed.tiktokCaps")}</button>
               <button className="ghost sm" onClick={() => setDialog(dialog === "voice" ? "" : "voice")}><Mic size={14} aria-hidden /> {t("ed.voiceover")}</button>
               <button className="ghost sm" onClick={() => setDialog(dialog === "music" ? "" : "music")}><Music size={14} aria-hidden /> {t("ed.music")}</button>
             </div>
@@ -360,7 +469,9 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
                 <label key={k} className="field">{t(l)}: {clip.filters[k]}%<input type="range" min={0} max={200} value={clip.filters[k]} onChange={(e) => setClip({ filters: { ...clip.filters, [k]: Number(e.target.value) } })} /></label>
               ))}
               <p className="label">{t("ed.transition")}</p>
-              <div className="chips">{(["none", "fade"] as const).map((x) => <button key={x} className={clip.transition === x ? "on" : ""} onClick={() => setClip({ transition: x })}>{t(`ed.tr.${x}` as Key)}</button>)}</div>
+              <div className="chips">{TRANSITIONS.map((x) => <button key={x} className={(clip.transition || "none") === x ? "on" : ""} onClick={() => setClip({ transition: x })}>{t(`ed.tr.${x}` as Key)}</button>)}</div>
+              <p className="label">{t("ed.motion")}</p>
+              <div className="chips">{MOTIONS.map((x) => <button key={x} className={(clip.motion || "none") === x ? "on" : ""} onClick={() => setClip({ motion: x })}>{t(`ed.mo.${x}` as Key)}</button>)}</div>
               <p className="label">{t("ed.reframe")}</p>
               <div className="chips">{(["cover", "contain"] as const).map((x) => <button key={x} className={clip.fit === x ? "on" : ""} onClick={() => setClip({ fit: x })}>{t(`ed.fit.${x}` as Key)}</button>)}</div>
               <div className="ve-prop-actions">
@@ -383,7 +494,9 @@ export default function VideoEditor({ loggedIn, onLogin, onProfile, inbox, onInb
               <p className="label">{t("ed.size")}</p>
               <div className="chips">{(["s", "m", "l"] as const).map((x) => <button key={x} className={text.size === x ? "on" : ""} onClick={() => setText({ size: x })}>{x.toUpperCase()}</button>)}</div>
               <p className="label">{t("common.style")}</p>
-              <div className="chips">{(["outline", "box", "plain"] as const).map((x) => <button key={x} className={text.style === x ? "on" : ""} onClick={() => setText({ style: x })}>{t(`ed.ts.${x}` as Key)}</button>)}</div>
+              <div className="chips">{TEXT_STYLES.map((x) => <button key={x} className={text.style === x ? "on" : ""} onClick={() => setText({ style: x })}>{t(`ed.ts.${x}` as Key)}</button>)}</div>
+              <p className="label">{t("ed.anim")}</p>
+              <div className="chips">{TEXT_ANIMS.map((x) => <button key={x} className={(text.anim || "none") === x ? "on" : ""} onClick={() => setText({ anim: x })}>{t(`ed.an.${x}` as Key)}</button>)}</div>
               <div className="ve-colors">{["#ffffff", "#ffe14d", "#8c7bff", "#49d3e8", "#ff6b8a", "#000000"].map((c) => <button key={c} style={{ background: c }} className={text.color === c ? "on" : ""} onClick={() => setText({ color: c })} aria-label={c} />)}</div>
               <div className="ve-prop-actions">
                 <button className="ghost sm" onClick={() => { update((p) => ({ ...p, texts: p.texts.filter((x) => x.id !== text.id) })); setSel(null); }}><Trash2 size={14} aria-hidden /> {t("common.delete")}</button>
