@@ -197,19 +197,19 @@ export default function StoryStudio({ loggedIn, isCreator, credits, onLogin, onP
       const anime = isAnimeStyle(story.style);
       if (kind === "image") {
         const { text, refs } = scenePrompt(scene, characters);
-        const r = await paidGenerate("image", { text, style: story.style, aspect: story.aspect, anime, reference_urls: refs, story: true }, `#${scene.idx + 1}: ${text}`, signal);
+        const r = await paidGenerate("image", { text, style: story.style, aspect: story.aspect, anime, reference_urls: refs, story: true }, `#${scene.idx + 1}: ${text}`, signal, 1, { quiet: true });
         if (r.profile) onProfile(r.profile);
         patchLocal(scene.id, await updateScene(scene.id, { image_url: r.url, video_url: null }));
       } else if (kind === "voice") {
         if (!scene.narration.trim()) throw new Error(t("story.noNarration", { n: scene.idx + 1 }));
-        const r = await paidGenerate("voice", { text: scene.narration, voice: story.voice, lang: voiceLang(story.voice) }, `voice #${scene.idx + 1}`, signal);
+        const r = await paidGenerate("voice", { text: scene.narration, voice: story.voice, lang: voiceLang(story.voice) }, `voice #${scene.idx + 1}`, signal, 1, { quiet: true });
         if (r.profile) onProfile(r.profile);
         const dur = await audioDuration(r.url);
         patchLocal(scene.id, await updateScene(scene.id, { audio_url: r.url, duration_sec: dur ? Math.min(120, dur) : null }));
       } else {
         if (!scene.image_url) throw new Error(t("story.needImageFirst"));
         const { text } = scenePrompt(scene, characters);
-        const r = await paidGenerate("i2v", { text: text.length >= 3 ? text : "cinematic motion", style: story.style, aspect: story.aspect, duration_sec: 5, anime, image: scene.image_url, story: true }, `video #${scene.idx + 1}`, signal);
+        const r = await paidGenerate("i2v", { text: text.length >= 3 ? text : "cinematic motion", style: story.style, aspect: story.aspect, duration_sec: 5, anime, image: scene.image_url, story: true }, `video #${scene.idx + 1}`, signal, 1, { quiet: true });
         if (r.profile) onProfile(r.profile);
         patchLocal(scene.id, await updateScene(scene.id, { video_url: r.url }));
       }

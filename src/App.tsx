@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import {
   supabase, supabaseConfigured, fetchProfile, chargeJob, refundJob, getAccessToken,
-  insertJob, updateJob, listMyJobs, type Profile, type JobRow,
+  insertJob, listMyJobs, type Profile, type JobRow,
 } from "./lib/supabase";
 import StoryStudio from "./stories/StoryStudio";
 import ImageCreator, { type ImagePreset } from "./images/ImageCreator";
@@ -15,9 +15,11 @@ import Activities from "./community/Activities";
 import VideoEditor, { type InboxItem } from "./editor/VideoEditor";
 import VoiceMusic from "./editor/VoiceMusic";
 import AiStudio from "./ai/AiStudio";
+import Library, { type Again, type MainKind } from "./library/Library";
+import QueueTray from "./library/QueueTray";
 import { CreditBurst, ExampleIdeas, GenLoader, LogoMark, Wordmark } from "./Brand";
-import { apiPost, ApiError } from "./lib/generate";
-import { listProjects, type CloudProject } from "./lib/projects";
+import { apiPost, ApiError, finishJob, pollFal, resumeQueue } from "./lib/generate";
+import { addTask, MAX_RUNNING, patchTask, runningCount } from "./lib/queue";
 import { legalDoc, LEGAL_EMAIL, LEGAL_UPDATED, type LegalKind } from "./legal";
 import { LANG_CODES, LANGS, friendlyError, useI18n, type Lang, type T } from "./i18n";
 import type { Key } from "./i18n/es";
@@ -182,7 +184,8 @@ export default function App() {
   const [cookieOk, setCookieOk] = useState(() => { try { return localStorage.getItem("somber-cookies-ok") === "1"; } catch { return true; } });
   const [jobs, setJobs] = useState<JobRow[]>([]);
   const [apiOk, setApiOk] = useState<boolean | null>(null);
-  const pollRef = useRef<number | null>(null);
+  const latestTask = useRef<string | null>(null);
+  const [genBusy, setGenBusy] = useState(false);
   const [animeOut, setAnimeOut] = useState<"Video" | "Imagen">("Video");
   const [i2vImage, setI2vImage] = useState("");
   const [enhancing, setEnhancing] = useState(false);
@@ -197,7 +200,6 @@ export default function App() {
   const [launchHint, setLaunchHint] = useState(false);
   const [storyIdea, setStoryIdea] = useState<{ key: number; text: string } | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [cloudProjects, setCloudProjects] = useState<CloudProject[] | null>(null);
   const [openEdit, setOpenEdit] = useState<{ key: number; id: string } | null>(null);
   const launchRef = useRef<HTMLTextAreaElement>(null);
   const launch = () => {
@@ -218,12 +220,6 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
     launchRef.current?.focus({ preventScroll: true });
   };
-  useEffect(() => {
-    if (screen !== "Proyectos" || !sessionEmail) return;
-    let live = true;
-    listProjects().then((l) => { if (live) setCloudProjects(l); }).catch(() => { if (live) setCloudProjects([]); });
-    return () => { live = false; };
-  }, [screen, sessionEmail]);
   useEffect(() => {
     if (!sheetOpen) return;
     const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") setSheetOpen(false); };
@@ -267,6 +263,7 @@ export default function App() {
     supabase.auth.getSession().then(async ({ data }) => {
       const user = data.session?.user;
       if (!user) return;
+      resumeQueue();
       setSessionEmail(user.email || "");
       try {
         const p = await fetchProfile(user.id);
@@ -287,7 +284,6 @@ export default function App() {
       } catch (e) { console.error(e); }
     });
     return () => {
-      if (pollRef.current) window.clearInterval(pollRef.current);
       sub.subscription.unsubscribe();
     };
   }, []);
@@ -306,39 +302,6 @@ export default function App() {
   async function authHeaders(): Promise<Record<string, string>> {
     const token = await getAccessToken();
     return token ? { Authorization: `Bearer ${token}` } : {};
-  }
-
-  async function pollJob(kind: JobKind, requestId: string, jobDbId?: string) {
-    try {
-      const qs = jobDbId ? `?job_id=${encodeURIComponent(jobDbId)}` : "";
-      const r = await fetch(`${API_URL}/jobs/${kind}/${encodeURIComponent(requestId)}${qs}`, { headers: await authHeaders() });
-      if (!r.ok) return;
-      const data = await r.json();
-      const status = (data.estado || data.status || "").toLowerCase();
-      const video: string | null = data.video_url || null;
-      const image: string | null = data.image_url || null;
-      if (status === "completed" || video || image) {
-        setApiResult((prev) => ({ ...(prev || {}), estado: "completed", video_url: video, image_url: image, mensaje: "OK" }));
-        if (jobDbId && supabaseConfigured) {
-          try { await updateJob(jobDbId, { status: "completed", video_url: video || image || null }); setJobs(await listMyJobs(20)); } catch {}
-        }
-        if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
-        setBusy(false);
-        setNotice(image ? t("create.imageReady") : video ? t("create.videoReady") : t("create.done"));
-      } else if (status === "failed" || status === "cancelled" || status === "error") {
-        setApiResult((prev) => ({ ...(prev || {}), estado: "error", mensaje: data.detail || data.mensaje || t("err.failed") }));
-        if (jobDbId && supabaseConfigured) {
-          try {
-            // El servidor ya devolvió el crédito al confirmar el fallo; esto solo refresca.
-            setProfile(await refundJob(jobDbId, String(data.detail || data.mensaje || "error")));
-            setJobs(await listMyJobs(20));
-          } catch {}
-        }
-        if (pollRef.current) { window.clearInterval(pollRef.current); pollRef.current = null; }
-        setBusy(false);
-        setNotice(t("create.failed"));
-      }
-    } catch {}
   }
 
   async function handleEnhance(kind: "video" | "anime" | "image") {
@@ -386,38 +349,46 @@ export default function App() {
     catch (e) { setNotice(e instanceof Error ? e.message : t("err.readImage")); }
   }
 
-  async function handleCreate(kind: CreateKind) {
-    if (prompt.trim().length < 8) { setNotice(t("create.longer")); return; }
-    if (kind === "i2v" && !i2vImage) { setNotice(t("create.needImage")); return; }
-    if (!canGenerateLocal()) { setNotice(t("create.localLimit", { n: RATE_MAX })); return; }
-    if (supabaseConfigured && !sessionEmail) { setNotice(t("create.loginToGen")); setScreen("Entrar"); return; }
-    setNotice(""); setApiResult(null); setBusy(true);
-    const text = prompt.trim();
-    const duration = parseInt(seconds, 10) || 5;
+  /** Lanza una creación a la cola. Sin `again`, usa lo que hay en pantalla y la muestra en la vista previa. */
+  async function handleCreate(kind: CreateKind, again?: Again): Promise<boolean> {
+    const text = (again?.text ?? prompt).trim();
+    const style = again?.style ?? look, aspect = again?.aspect ?? format;
+    const duration = again?.duration ?? (parseInt(seconds, 10) || 5);
+    const image = again ? again.image : i2vImage;
+    const say = (m: string) => { if (!again) setNotice(m); else window.alert(m); };
+    if (text.length < 8) { say(t("create.longer")); return false; }
+    if (kind === "i2v" && !image) { say(t("create.needImage")); return false; }
+    if (runningCount() >= MAX_RUNNING) { say(t("lib.queueFull", { n: MAX_RUNNING })); return false; }
+    if (!canGenerateLocal()) { say(t("create.localLimit", { n: RATE_MAX })); return false; }
+    if (supabaseConfigured && !sessionEmail) { setNotice(t("create.loginToGen")); setScreen("Entrar"); return false; }
+    if (!again) { setNotice(""); setApiResult(null); setGenBusy(true); }
     const jobKind: JobKind = kind === "i2v" ? "i2v" : kind === "anime_image" ? "image" : "video";
     const endpoint = kind === "i2v" ? "/image-to-video" : kind === "anime_image" ? "/image" : "/generate";
     const body =
-      kind === "anime_image" ? { text, style: look, aspect: format, anime: true }
-      : kind === "i2v" ? { text, style: look, aspect: format, duration_sec: duration, anime: look === "Anime", image: i2vImage }
-      : { text, style: look, aspect: format, duration_sec: duration, anime: kind === "anime" };
+      kind === "anime_image" ? { text, style, aspect, anime: true }
+      : kind === "i2v" ? { text, style, aspect, duration_sec: duration, anime: style === "Anime", image }
+      : { text, style, aspect, duration_sec: duration, anime: kind === "anime" };
     const reason = { video: "generate_video", anime: "generate_anime", anime_image: "generate_image", i2v: "generate_i2v" }[kind];
+    const isImage = kind === "anime_image";
     let jobDbId: string | undefined;
+    const stop = (m: string) => { if (!again) { setGenBusy(false); setNotice(m); } else window.alert(m); return false; };
     try {
       // 1) Crear el trabajo y cobrarlo en Supabase. El servidor lo comprobará.
       if (supabaseConfigured && sessionEmail) {
         try {
           const row = await insertJob({
-            prompt: text, style: look, aspect: format,
-            duration_sec: kind === "anime_image" ? 0 : duration, status: "queued",
+            prompt: text, style, aspect, duration_sec: isImage ? 0 : duration, status: "queued", kind,
+            params: {
+              style, aspect, duration, ...(image && image.startsWith("https://") ? { image } : {}),
+              ...(again?.extendOf ? { extend_of: again.extendOf.id, extend_url: again.extendOf.url } : {}),
+            },
           });
           jobDbId = row.id;
           setProfile(await chargeJob(row.id, CREDIT_COST, reason));
         } catch (e: unknown) {
           const msg = e instanceof Error ? e.message : String(e);
           if (jobDbId) { try { await refundJob(jobDbId, msg); } catch {} }
-          setBusy(false);
-          setNotice(friendlyError(t, null, msg));
-          return;
+          return stop(friendlyError(t, null, msg));
         }
       }
       // 2) Generar. Si la API falla, ella misma devuelve el crédito; refundJob solo refresca.
@@ -429,31 +400,56 @@ export default function App() {
       if (!response.ok) {
         const msg = await apiError(response, t);
         if (jobDbId) { try { setProfile(await refundJob(jobDbId, msg)); } catch {} }
-        setNotice(msg);
-        setBusy(false); return;
+        return stop(msg);
       }
       const data = (await response.json()) as ApiResult;
-      setApiResult(data);
       markGenerateLocal();
-      if (jobDbId) {
-        try { setJobs(await listMyJobs(20)); } catch (e) { console.error(e); }
-      }
-      if (data.request_id) {
-        const rid = data.request_id;
-        setNotice(kind === "anime_image" ? t("create.drawing") : t("create.wait"));
-        if (pollRef.current) window.clearInterval(pollRef.current);
-        pollRef.current = window.setInterval(() => void pollJob(jobKind, rid, jobDbId), kind === "anime_image" ? 2500 : 4000);
-        void pollJob(jobKind, rid, jobDbId);
-      } else {
-        setBusy(false);
-        setNotice(data.estado === "error" ? t("create.notProcessed") : t("create.received"));
-      }
+      if (!data.request_id) return stop(data.estado === "error" ? t("create.notProcessed") : t("create.received"));
+      // 3) A la cola: se espera el resultado sin bloquear la pantalla.
+      const taskId = jobDbId || `local-${Date.now()}`;
+      addTask({ id: taskId, kind, label: text.slice(0, 80), falKind: jobKind, rid: data.request_id });
+      if (!again) { latestTask.current = taskId; setNotice(isImage ? t("create.drawing") : t("create.wait")); }
+      if (jobDbId) void listMyJobs(20).then(setJobs).catch(() => {});
+      void (async () => {
+        try {
+          const res = await pollFal(jobKind, data.request_id!, jobDbId || "", isImage ? 120 : 225);
+          await finishJob(taskId, res);
+          if (latestTask.current === taskId) {
+            setApiResult({ estado: "completed", video_url: isImage ? null : res.url, image_url: isImage ? res.url : null, mensaje: "OK" });
+            setGenBusy(false);
+            setNotice(isImage ? t("create.imageReady") : t("create.videoReady"));
+          }
+        } catch (e) {
+          patchTask(taskId, { status: "failed", error: e instanceof Error ? e.message : "err.failed" });
+          // El servidor ya devolvió el crédito al confirmar el fallo; esto solo refresca.
+          if (jobDbId) { try { setProfile(await refundJob(jobDbId, "error")); } catch {} }
+          if (latestTask.current === taskId) { setGenBusy(false); setNotice(t("create.failed")); }
+        }
+        if (jobDbId) { try { setJobs(await listMyJobs(20)); } catch {} }
+      })();
+      return true;
     } catch (error) {
       const msg = error instanceof Error ? error.message : t("err.connect");
       if (jobDbId) { try { setProfile(await refundJob(jobDbId, msg)); } catch {} }
-      setNotice(msg);
-      setBusy(false);
+      return stop(msg);
     }
+  }
+
+  /** Desde la biblioteca: abre la herramienta con la idea y los ajustes de esa creación. */
+  function editIdea(job: JobRow, kind: string) {
+    const p = (job.params || {}) as Record<string, unknown>;
+    if (kind === "image") {
+      const b = (p.body || {}) as Record<string, unknown>;
+      setImagePreset({ key: Date.now(), prompt: job.prompt, style: (b.style as string) ?? null, aspect: String(b.aspect || "1:1"), sketch: null });
+      go("Imagenes"); return;
+    }
+    setPrompt(job.prompt.replace(/\s*\(\+\)$/, "").slice(0, 2000)); setApiResult(null);
+    if (p.style || job.style) setLook(String(p.style || job.style));
+    if (p.aspect || job.aspect) setFormat(String(p.aspect || job.aspect));
+    if (p.duration) setSeconds(`${p.duration}s`);
+    if (kind === "i2v") { if (typeof p.image === "string") setI2vImage(p.image); go("Imagen a Video"); }
+    else if (kind === "anime" || kind === "anime_image") { setAnimeOut(kind === "anime" ? "Video" : "Imagen"); go("Anime"); }
+    else go("Crear video");
   }
 
   async function handleAuth(event: React.FormEvent) {
@@ -753,7 +749,7 @@ export default function App() {
                 ) : null}
                 <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={screen === "Anime" ? t("create.phAnime") : t("create.phVideo")} maxLength={2000} />
                 <div className="prompt-tools">
-                  <button type="button" className="ghost sm" disabled={enhancing || busy} onClick={() => void handleEnhance(screen === "Anime" ? (animeOut === "Imagen" ? "image" : "anime") : "video")}>
+                  <button type="button" className="ghost sm" disabled={enhancing} onClick={() => void handleEnhance(screen === "Anime" ? (animeOut === "Imagen" ? "image" : "anime") : "video")}>
                     {enhancing ? t("common.improving") : <><Sparkles size={14} aria-hidden /> {t("common.improveAI")}</>}
                   </button>
                   <button type="button" className="ghost sm" onClick={() => setScreen("Asistente")}><MessageSquare size={14} aria-hidden /> {t("create.askIdeas")}</button>
@@ -784,8 +780,8 @@ export default function App() {
                     ))}</div>
                   </div>
                 </div>
-                <button className="btn wide lg" disabled={busy} onClick={() => void handleCreate(screen === "Anime" ? (animeOut === "Imagen" ? "anime_image" : "anime") : "video")}>
-                  {busy ? t("common.generating") : screen === "Anime" ? (animeOut === "Imagen" ? t("create.genImage") : t("create.genAnimation")) : t("create.genVideo")}
+                <button className="btn wide lg" onClick={() => void handleCreate(screen === "Anime" ? (animeOut === "Imagen" ? "anime_image" : "anime") : "video")}>
+                  {genBusy ? t("lib.createAnother") : screen === "Anime" ? (animeOut === "Imagen" ? t("create.genImage") : t("create.genAnimation")) : t("create.genVideo")}
                 </button>
                 {notice ? <p className="notice">{notice}</p> : null}
               </div>
@@ -802,7 +798,7 @@ export default function App() {
                     <button className="btn wide" style={{ marginTop: 10 }} onClick={() => sendToEditor({ kind: "video", src: result.video_url!, name: prompt.slice(0, 30) || "video" })}><Scissors size={16} aria-hidden /> {t("ed.openInEditor")}</button>
                   </>
                 ) : (
-                  busy ? <div className="preview gen"><GenLoader title={screen === "Anime" ? (animeOut === "Imagen" ? t("brand.creatingImage") : t("brand.creatingAnime")) : t("brand.creatingVideo")} /></div>
+                  genBusy ? <div className="preview gen"><GenLoader title={screen === "Anime" ? (animeOut === "Imagen" ? t("brand.creatingImage") : t("brand.creatingAnime")) : t("brand.creatingVideo")} /></div>
                   : <ExampleIdeas key={screen} items={screen === "Anime" ? ANIME_EXAMPLES.map((e) => ({ img: styleImg(e.file), text: t(e.key) })) : VIDEO_EXAMPLES.map((e) => ({ img: styleImg(e.file), text: t(e.key) }))} onUse={setPrompt} />
                 )}
               </div>
@@ -826,7 +822,7 @@ export default function App() {
                 <p className="label">{t("i2v.what")}</p>
                 <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t("i2v.ph")} maxLength={2000} />
                 <div className="prompt-tools">
-                  <button type="button" className="ghost sm" disabled={enhancing || busy} onClick={() => void handleEnhance(look === "Anime" ? "anime" : "video")}>
+                  <button type="button" className="ghost sm" disabled={enhancing} onClick={() => void handleEnhance(look === "Anime" ? "anime" : "video")}>
                     {enhancing ? t("common.improving") : <><Sparkles size={14} aria-hidden /> {t("common.improveAI")}</>}
                   </button>
                   <span className="char-count">{prompt.length}/2000</span>
@@ -845,14 +841,14 @@ export default function App() {
                     ))}</div>
                   </div>
                 </div>
-                <button className="btn wide lg" disabled={busy} onClick={() => void handleCreate("i2v")}>{busy ? t("common.generating") : t("i2v.animate")}</button>
+                <button className="btn wide lg" onClick={() => void handleCreate("i2v")}>{genBusy ? t("lib.createAnother") : t("i2v.animate")}</button>
                 {notice ? <p className="notice">{notice}</p> : null}
               </div>
               <div className="preview-pane card">
                 <p className="label">{result?.video_url ? t("create.result") : t("i2v.selected")}</p>
                 {result?.video_url ? (
                   <video className="preview" controls src={result.video_url} />
-                ) : busy && i2vImage ? (
+                ) : genBusy && i2vImage ? (
                   <div className="preview gen i2v-gen" style={{ backgroundImage: `url(${i2vImage})` }}><GenLoader title={t("brand.creatingVideo")} /></div>
                 ) : i2vImage ? (
                   <img className="preview" src={i2vImage} alt="" />
@@ -988,41 +984,15 @@ export default function App() {
           ) : null}
 
           {screen === "Proyectos" ? (
-            <>
-              <div className="row-between">
-                <h1>{t("nav.Proyectos")}</h1>
-                <button className="btn" onClick={() => setScreen("Crear video")}>{t("projects.new")}</button>
-              </div>
-              {sessionEmail ? (
-                <>
-                  <h2>{t("projects.edits")}</h2>
-                  {cloudProjects === null ? <p className="muted">{t("img.working")}</p> : cloudProjects.length === 0 ? <p className="muted">{t("ed.noProjects")}</p> : (
-                    <div className="grid4">
-                      {cloudProjects.map((p) => (
-                        <button key={p.id} className="card project project-btn" onClick={() => { setOpenEdit({ key: Date.now(), id: p.id }); go("Editor"); }}>
-                          {p.cover ? <img src={p.cover} alt="" /> : <div className="thumb" />}
-                          <div><strong>{p.name}</strong><small>{new Date(p.updated_at).toLocaleDateString(lang)}</small></div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <h2>{t("projects.generated")}</h2>
-                </>
-              ) : null}
-              <div className="grid4">
-                {(jobs.length ? jobs.map((j)=>({id:j.id,title:j.prompt.slice(0,32),sub:j.status,src:j.video_url||""})) : [
-                  {id:"1",title:t("projects.t1"),sub:t("projects.template"),src:COVERS[0]},
-                  {id:"2",title:"Anime Hero",sub:t("projects.template"),src:COVERS[3]},
-                  {id:"3",title:t("projects.t3"),sub:t("projects.template"),src:COVERS[1]},
-                  {id:"4",title:t("projects.t4"),sub:t("projects.template"),src:COVERS[2]},
-                ]).map((p)=>(
-                  <article key={p.id} className="card project">
-                    {isImageUrl(p.src) ? <img src={p.src} alt="" /> : p.src ? <video src={p.src} muted /> : <div className="thumb" />}
-                    <div><strong>{p.title}</strong><small>{p.sub}</small></div>
-                  </article>
-                ))}
-              </div>
-            </>
+            <Library
+              loggedIn={!!sessionEmail && supabaseConfigured}
+              onLogin={() => setScreen("Entrar")}
+              onProfile={setProfile}
+              onRepeat={(kind: MainKind, again: Again) => handleCreate(kind, again)}
+              onEditIdea={editIdea}
+              toEditor={(items) => { setEditorInbox((l) => [...l, ...items]); go("Editor"); }}
+              onOpenProject={(id) => { setOpenEdit({ key: Date.now(), id }); go("Editor"); }}
+            />
           ) : null}
 
           {screen === "Nube" ? (
@@ -1147,6 +1117,7 @@ export default function App() {
       </div>
 
       <CreditBurst burst={burst} />
+      {sessionEmail ? <QueueTray onOpenLibrary={() => go("Proyectos")} /> : null}
       {!cookieOk ? (
         <div className="cookie-bar" role="region" aria-label={t("account.cookies")}>
           <p>{t("cookie.text")}</p>
@@ -1174,6 +1145,7 @@ export default function App() {
                 );
               })}
             </div>
+            <button className="sheet-lib" onClick={() => go("Proyectos")}><FolderOpen size={18} aria-hidden /> {t("lib.mine")}</button>
           </div>
         </div>
       ) : null}

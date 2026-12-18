@@ -41,6 +41,10 @@ export type JobRow = {
   video_url: string | null;
   provider_request_id: string | null;
   created_at: string;
+  kind?: string | null;
+  params?: Record<string, unknown>;
+  result_urls?: string[];
+  favorite?: boolean;
 };
 
 /** Token de sesión para llamar a la API de SOMBER (que lo valida en Supabase). */
@@ -86,6 +90,8 @@ export async function insertJob(input: {
   aspect?: string;
   duration_sec?: number;
   status?: string;
+  kind?: string;
+  params?: Record<string, unknown>;
 }) {
   if (!supabase) throw new Error("Supabase no configurado");
   const { data: { user } } = await supabase.auth.getUser();
@@ -99,6 +105,8 @@ export async function insertJob(input: {
       aspect: input.aspect ?? "9:16",
       duration_sec: input.duration_sec ?? 5,
       status: input.status ?? "queued",
+      ...(input.kind ? { kind: input.kind } : {}),
+      ...(input.params ? { params: input.params } : {}),
     })
     .select("*")
     .single();
@@ -108,7 +116,7 @@ export async function insertJob(input: {
 
 export async function updateJob(
   id: string,
-  patch: Partial<{ status: string; video_url: string | null; error_message: string | null }>
+  patch: Partial<{ status: string; video_url: string | null; error_message: string | null; result_urls: string[]; favorite: boolean; hidden: boolean }>
 ) {
   if (!supabase) throw new Error("Supabase no configurado");
   const { data, error } = await supabase
@@ -128,6 +136,36 @@ export async function listMyJobs(limit = 20): Promise<JobRow[]> {
     .select("id,prompt,style,aspect,status,video_url,provider_request_id,created_at")
     .order("created_at", { ascending: false })
     .limit(limit);
+  if (error) throw error;
+  return (data || []) as JobRow[];
+}
+
+// ── Biblioteca ───────────────────────────────────────────────────────────
+
+/** Lo que no se muestra en la biblioteca: piezas internas de otras herramientas. */
+const LIB_HIDDEN_KINDS = "(story_scene,captions)";
+export type LibFilter = "all" | "video" | "image" | "audio" | "fav";
+const KIND_GROUPS: Record<Exclude<LibFilter, "all" | "fav">, string[]> = {
+  video: ["video", "anime", "i2v", "avatar", "dub"],
+  image: ["image", "anime_image", "edit", "bg", "upscale"],
+  audio: ["voice", "music"],
+};
+
+/** Creaciones terminadas del usuario, de la más nueva a la más antigua. */
+export async function listLibrary(filter: LibFilter, before?: string, limit = 24): Promise<JobRow[]> {
+  if (!supabase) return [];
+  let q = supabase
+    .from("jobs")
+    .select("id,prompt,style,aspect,status,video_url,provider_request_id,created_at,kind,params,result_urls,favorite")
+    .eq("hidden", false)
+    .not("video_url", "is", null)
+    .or(`kind.is.null,kind.not.in.${LIB_HIDDEN_KINDS}`)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (filter === "fav") q = q.eq("favorite", true);
+  else if (filter !== "all") q = q.in("kind", KIND_GROUPS[filter]);
+  if (before) q = q.lt("created_at", before);
+  const { data, error } = await q;
   if (error) throw error;
   return (data || []) as JobRow[];
 }
